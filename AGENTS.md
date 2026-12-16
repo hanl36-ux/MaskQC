@@ -1,4 +1,4 @@
-Read INTERFACE.md, TASKS.md and START_HERE.md before editing.
+Read INTERFACE.md, TASKS.md, START_HERE.md and IMPLEMENTATION.md before editing. Treat IMPLEMENTATION.md as recommended scientific starting points and document justified alternatives.
 Only edit your assigned method directory and tests/test_<method>*.py. Integration owner manages shared files.
 Use Python 3.11 compatible code. No cross-method imports. Lazy-load optional packages and document them in your own requirements.txt.
 Dependencies are managed per module. The root requirements.txt holds only what loader, pipeline and main need; do not add method packages to it.
