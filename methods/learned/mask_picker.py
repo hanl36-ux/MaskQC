@@ -104,7 +104,7 @@ def settings(root):
 def run():
     root = tk.Tk()
     root.withdraw()
-    folder = messagebox.askyesnocancel("Mask perturbation", "Yes: select a folder\nNo: select one or more files\nChoose label maps or trusted Cellpose projects.")
+    folder = messagebox.askyesnocancel("Mask perturbation", "Yes: select a folder\nNo: select one or more files\nChoose 2D or 3D segmentation masks from any software.\nUse binary or integer label maps (background = 0).")
     if folder is None:
         return
     if folder:
