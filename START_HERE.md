@@ -37,10 +37,33 @@ python main.py --root "PATH_TO_DATA" --sample WL001 --depth 3
 ~~~
 
 Depth selects central pages. Omit it for full-volume runs only when memory permits. A 512 cubed stack with 10 int32 masks and float32 image alone takes 5.5 GiB. Never benchmark previews.
-Read TASKS.md and INTERFACE.md. Start from the same shared commit. Example for the traditional owner:
+## Join an existing development branch
+
+Read TASKS.md, INTERFACE.md and IMPLEMENTATION.md. Before switching, run git status and preserve any unfinished work. Fetch remote updates.
 
 ~~~sh
-git switch -c feature/traditional
+git fetch origin
+git branch --list feature/traditional
 ~~~
 
-AI prompt: Read AGENTS.md, TASKS.md and INTERFACE.md. Implement only the traditional module and its own tests. Verify both synthetic cases and report actual results. Substitute dinov2 or learned as appropriate.
+If the local branch exists, switch to it.
+
+~~~sh
+git switch feature/traditional
+~~~
+
+If the local branch is absent, create a tracking checkout of the existing remote branch.
+
+~~~sh
+git switch --track origin/feature/traditional
+~~~
+
+Use feature/dinov2 or feature/learned for the other owners. After preserving local work and selecting the assigned branch, merge origin/main to obtain shared updates.
+
+~~~sh
+git merge origin/main
+~~~
+
+Keep existing work when resolving conflicts. Report ambiguous conflicts to the team lead.
+
+AI prompt: Read AGENTS.md, TASKS.md, INTERFACE.md and IMPLEMENTATION.md. Continue only the assigned method and its tests. Verify synthetic 2D/3D inputs and report real-data results when available.
