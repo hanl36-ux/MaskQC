@@ -1,0 +1,8 @@
+# Learned module: packages required to run the perturbation tools and pass tests/test_learned*.py.
+# Shared packages (numpy, tifffile) and their version ranges come from the root file.
+-r ../../requirements.txt
+scipy>=1.10
+# 10.1 added the font_size argument used by ImageDraw.text in random_masks.py.
+Pillow>=10.1
+# mask_picker.py also needs tkinter, which ships with Python on Windows and macOS.
+# On Linux install it with the system package manager, for example python3-tk.

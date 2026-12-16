@@ -1,0 +1,6 @@
+# Learned module: optional readers used by mask_io.py. Install only when you need these formats.
+-r requirements.txt
+nibabel>=5.2      # .nii, .nii.gz
+pynrrd>=1         # .nrrd
+h5py>=3.10        # .h5, .hdf5, MATLAB v7.3 .mat
+imagecodecs       # TIFF compressions beyond Deflate/LZMA (competition data reads without it)
