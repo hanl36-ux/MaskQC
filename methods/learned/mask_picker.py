@@ -101,12 +101,54 @@ def settings(root):
     return config
 
 
+def select_input_source(root):
+    """Return folder/files, or None when cancelled."""
+    selection = None
+    window = tk.Toplevel(root)
+    window.title("Mask perturbation")
+    window.resizable(False, False)
+
+    def finish(value=None):
+        nonlocal selection
+        selection = value
+        window.destroy()
+
+    panel = ttk.Frame(window, padding=20)
+    panel.pack(fill="both", expand=True)
+    ttk.Label(
+        panel,
+        text="Choose 2D or 3D segmentation masks from any software.\n"
+             "Use binary or integer label maps (background = 0).",
+        wraplength=440,
+        justify="left",
+    ).pack(anchor="w", pady=(0, 16))
+    buttons = ttk.Frame(panel)
+    buttons.pack(fill="x")
+    folder_button = ttk.Button(
+        buttons, text="Select folder", command=lambda: finish("folder")
+    )
+    folder_button.pack(side="left", padx=(0, 8))
+    ttk.Button(
+        buttons, text="Select files", command=lambda: finish("files")
+    ).pack(side="left", padx=(0, 8))
+    ttk.Button(buttons, text="Cancel", command=finish).pack(side="left")
+    window.protocol("WM_DELETE_WINDOW", finish)
+    window.bind("<Escape>", lambda event: finish())
+    window.wait_visibility()
+    window.grab_set()
+    folder_button.focus_set()
+    root.wait_window(window)
+    return selection
+
+
 def run():
     root = tk.Tk()
     root.withdraw()
-    folder = messagebox.askyesnocancel("Mask perturbation", "Yes: select a folder\nNo: select one or more files\nChoose 2D or 3D segmentation masks from any software.\nUse binary or integer label maps (background = 0).")
-    if folder is None:
+    source = select_input_source(root)
+    if source is None:
+        root.destroy()
         return
+    folder = source == "folder"
     if folder:
         directory = filedialog.askdirectory()
         if not directory:
