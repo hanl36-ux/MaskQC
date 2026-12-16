@@ -221,3 +221,24 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# MaskQC local data and weights
+__pycache__/
+*.py[cod]
+.venv/
+.env*
+*.tif
+*.tiff
+*.mrc
+*.npy
+*.npz
+*.zip
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+datasets/
+outputs/
+key.csv
+sample_groundtruth/
+.DS_Store
