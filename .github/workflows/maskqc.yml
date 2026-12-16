@@ -2,9 +2,24 @@ name: MaskQC
 on: [push, pull_request]
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+
+# Three layers:
+#   shared      - root requirements only; contract, loader and CLI checks on all three OS.
+#                 Also proves every method degrades to available=False without its optional packages.
+#   module      - one fresh machine per method; root + methods/<name>/requirements.txt;
+#                 runs only tests/test_<name>*.py.
+#   integration - all method requirements in one environment; full suite; catches conflicts.
+
 jobs:
-  contract:
+  shared:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
@@ -13,6 +28,66 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+          cache: pip
+          cache-dependency-path: '**/requirements*.txt'
       - run: python -m pip install -r requirements.txt
+      - name: Shared tests (every tests/test_*.py without a method prefix)
+        run: |
+          shared=$(ls tests/test_*.py | grep -Ev '/test_(traditional|dinov2|learned)' \
+                   | sed -e 's#^tests/#tests.#' -e 's#\.py$##')
+          echo "Shared test modules: $shared"
+          python -m unittest $shared -v
+      - run: python main.py --volume
+
+  module:
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [traditional, dinov2, learned]
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: '**/requirements*.txt'
+      - name: Install root and module requirements
+        run: |
+          python -m pip install -r requirements.txt
+          req="methods/${{ matrix.module }}/requirements.txt"
+          if [ -f "$req" ]; then
+            python -m pip install -r "$req"
+          else
+            echo "No $req yet"
+          fi
+      - name: Module tests (tests/test_${{ matrix.module }}*.py)
+        run: |
+          if ls tests/test_${{ matrix.module }}*.py >/dev/null 2>&1; then
+            python -m unittest discover -s tests -p "test_${{ matrix.module }}*.py" -v
+          else
+            echo "No tests for ${{ matrix.module }} yet - skipped"
+          fi
+      - run: python main.py --volume --method ${{ matrix.module }}
+
+  integration:
+    needs: [shared, module]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: '**/requirements*.txt'
+      - name: Install all requirements together
+        run: |
+          python -m pip install -r requirements.txt
+          for req in methods/*/requirements.txt; do
+            [ -f "$req" ] || continue
+            python -m pip install -r "$req"
+          done
+          python -m pip check
       - run: python -m unittest discover -s tests -v
       - run: python main.py --volume
