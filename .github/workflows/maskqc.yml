@@ -33,10 +33,15 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - name: Shared tests (every tests/test_*.py without a method prefix)
         run: |
-          shared=$(ls tests/test_*.py | grep -Ev '/test_(traditional|dinov2|learned)' \
+          shared=$({ ls tests/test_*.py 2>/dev/null || true; } \
+                   | { grep -Ev '/test_(traditional|dinov2|learned)' || true; } \
                    | sed -e 's#^tests/#tests.#' -e 's#\.py$##')
-          echo "Shared test modules: $shared"
-          python -m unittest $shared -v
+          if [ -z "$shared" ]; then
+            echo "No shared tests found - skipped"
+          else
+            echo "Shared test modules: $shared"
+            python -m unittest $shared -v
+          fi
       - run: python main.py --volume
 
   module:
