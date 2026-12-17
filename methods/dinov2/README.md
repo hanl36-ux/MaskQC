@@ -133,3 +133,34 @@ use them for training or claim independent generalization. Keep every source
 specimen, all its slices, crops and perturbations together. Before external
 testing confirm license, specimen independence, candidate provenance and
 label correspondence with the data owner. Do not tune on final results.
+
+### Regression results for 08b2dd5
+
+Local CPU run on Python 3.11.18, torch 2.8.0+cpu and transformers 4.57.6.
+The team archive's default ranking was dominated by candidate agreement.
+Its image score is also shown separately. The independent scorer here uses
+image evidence for all candidate counts. All 736 candidates were scored.
+Full volumes were used. The evaluation matched frozen outputs to previously
+computed candidate-reference Dice by sample and candidate identifiers.
+
+| Source | Ranking | Top-1 hits | Mean selected Dice | Mean Spearman |
+|---|---|---:|---:|---:|
+| SEM | Archive default | 46/169 | 0.9857 | 0.551 |
+| SEM | Archive image score | 44/169 | 0.9736 | 0.101 |
+| SEM | Independent multiscale | 38/169 | 0.9739 | 0.148 |
+| CryoET | Archive default | 2/5 | 0.8789 | 0.819 |
+| CryoET | Archive image score | 0/5 | 0.8471 | 0.048 |
+| CryoET | Independent multiscale | 0/5 | 0.8371 | 0.095 |
+| CT | Archive default | 0/2 | 0.8906 | 0.756 |
+| CT | Archive image score | 1/2 | 0.8314 | 0.207 |
+| CT | Independent multiscale | 1/2 | 0.8314 | 0.207 |
+
+Top-1 counts any choice attaining the maximum reference Dice. SEM uses the
+proofread slot and averages Dice over the union of nonzero classes. Volumes
+use binary foreground Dice. Spearman compares scores with reference Dice
+within each sample. All means weight samples equally. Relative to the
+archive's image score, SEM rank correlation increased while exact hits fell.
+The agreement-based default achieved higher mean selected Dice in all three
+groups. These results support keeping the image features separate for
+evaluation. They do not establish improved accuracy or validate heatmap
+localization. The seven volumes give limited evidence about other specimens.
