@@ -1,9 +1,32 @@
 # MaskQC · Frozen DINOv2 image evidence
 
-Algorithm 2 evaluates each supplied segmentation against the image. The same
+The default pipeline evaluates each supplied segmentation against the image. The same
 mask has the same score whether it is alone or accompanied by other candidates.
 No fitting, reference labels, model IDs, agreement weights or candidate-count
 switch enter this score. The traditional and learned methods remain independent.
+
+## Combined research entry point
+
+Install the dependencies and verified checkpoint below before running.
+Pass only aligned prediction TIFFs in candidate order. Exclude reference masks.
+For SEM, remove the proofread option first. Use at least three predictions
+for informative peer consensus.
+
+```bash
+python -m methods.dinov2 --raw image.tif a.tif b.tif c.tif > scores.json
+python -m methods.dinov2 --raw volume.tif --depth 16 a.tif b.tif c.tif > ct.json
+python -m methods.dinov2 a.tif b.tif c.tif > consensus.json
+```
+
+With raw data this returns global, tiled, mask-only and global-plus-tile
+scores as separate vectors. Larger scores rank higher within each vector.
+2D semantic inputs also produce global risk grids and leader review.
+ZYX inputs use binary foreground, with depth 8 for CryoET by default.
+Omit the raw input to run only mask consensus. Scores are relative,
+with no probability calibration. The supervised SEM head remains an
+explicit [deployment option](DEEP_STUDY.md#using-a-trained-scorer-on-new-inputs).
+See [volume experiments](SCALE_STUDY.md) and the
+[data and tool register](../../references/DINOv2.md).
 
 ## Run from the repository root
 

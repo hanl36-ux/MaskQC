@@ -113,3 +113,21 @@ class TestScale(unittest.TestCase):
         self.assertEqual(set(a["scores"]), {"mask", "tiles", "global"})
         for name, scores in a["scores"].items():
             np.testing.assert_allclose(scores, b["scores"][name][::-1], atol=1e-6)
+
+
+class TestCombinedEntry(unittest.TestCase):
+    def test_routes_and_fusion(self):
+        from methods.dinov2.__main__ import compare_modes
+
+        a = np.eye(12, dtype=np.int32)
+        masks = [a, a]
+        self.assertEqual(compare_modes(masks)["leaders"], [0, 1])
+        with patch.object(
+            scale,
+            "volume",
+            return_value={"scores": {"global": [1, 2], "tiles": [2, 1]}},
+        ) as run:
+            result = compare_modes([a[None], a[None]], a[None], 16)
+            self.assertEqual(run.call_args.args[2], 16)
+            self.assertEqual(run.call_args.args[1][0].dtype, bool)
+            self.assertEqual(result["scores"]["fusion"], [0, 0])

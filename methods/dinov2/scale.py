@@ -88,6 +88,16 @@ def finish(total, weight):
     return total / weight
 
 
+def zscore(vector):
+    s = np.asarray(vector)
+    return (s - s.mean()) / max(1e-7, s.std())
+
+
+def fuse(first, second):
+    """Equal-weight fusion of two score vectors for the same candidates."""
+    return (zscore(first) + zscore(second)) / 2
+
+
 def summarize(features):
     scores = {k: standardized(v).mean(-1).tolist() for k, v in features.items()}
     return {"features": {k: v.tolist() for k, v in features.items()}, "scores": scores}

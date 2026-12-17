@@ -9,6 +9,7 @@ import numpy as np
 
 from .deep import compare
 from .research import credit
+from .scale import fuse
 from .scale_external import ct_read, et_read
 from .scale_run import cases
 from .sem_study import read, save
@@ -90,11 +91,6 @@ def quality(group, root, out, record, ids):
         ref = ct_read(root, paths, True) if group == "spleen" else et_read(root, True)
         masks = np.load(out / f"{name}.npz")["masks"]
     return list(volume_quality(masks, ref)), ids
-
-
-def zscore(vector):
-    s = np.asarray(vector)
-    return (s - s.mean()) / max(1e-7, s.std())
 
 
 def measure(scores, values):
@@ -193,12 +189,12 @@ def evaluate(group, root, out, deep=None):
             )
 
         # Predefined equal weight, rescaling each score across the current options.
-        scores["fusion"] = (zscore(scores["global"]) + zscore(scores["tiles"])) / 2
+        scores["fusion"] = fuse(scores["global"], scores["tiles"])
         if previous:
             for branch in ("tiles", "mask"):
-                scores["forest_plus_" + branch] = (
-                    zscore(scores["previous_forest"]) + zscore(scores[branch])
-                ) / 2
+                scores["forest_plus_" + branch] = fuse(
+                    scores["previous_forest"], scores[branch]
+                )
         scores["random"] = np.zeros(len(ids))
         for key, vector in scores.items():
             selected = np.isclose(vector, np.max(vector), atol=1e-12, rtol=0)
