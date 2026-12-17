@@ -158,6 +158,136 @@ class TestFallbackAndEnsemble(unittest.TestCase):
 
 
 
+@unittest.skipUnless(HAVE_TORCH, "PyTorch not installed")
+class TestModelGroups(unittest.TestCase):
+    """A weights folder with one subfolder per model group; each input goes to the first group
+    whose training domain accepts it (here a 2D phase-map group and a 3D instance group)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import shutil
+        import tifffile
+        from methods.learned.train import train
+        cls.tmp = tempfile.TemporaryDirectory()
+        root = Path(cls.tmp.name)
+        rng = np.random.default_rng(0)
+        for kind in ("img2", "lab2", "img3", "lab3"):
+            (root / kind).mkdir()
+        for i in range(4):
+            tifffile.imwrite(root / "img2" / f"s{i}.tif", rng.random((64, 64)).astype(np.float32))
+            tifffile.imwrite(root / "lab2" / f"s{i}.tif", phase_map(i).astype(np.uint8))
+            vol = np.stack([np.roll(instances(), i + z, 1) for z in range(6)]).astype(np.uint16)
+            tifffile.imwrite(root / "img3" / f"v{i}.tif", rng.random(vol.shape).astype(np.float32))
+            tifffile.imwrite(root / "lab3" / f"v{i}.tif", vol)
+        common = dict(size=32, epochs=1, repeats=1, candidates=3, pretrained=False, device="cpu")
+        sem = [train(dict(common, image_dir=str(root / "img2"), mask_dir=str(root / "lab2"),
+                          output=str(root / f"r2_{s}"), seed=s), log=lambda m: None)["best"] for s in (1, 2)]
+        vol = train(dict(common, image_dir=str(root / "img3"), mask_dir=str(root / "lab3"),
+                         output=str(root / "r3")), log=lambda m: None)["best"]
+        cls.weights = root / "weights"
+        for group, files in (("a_sem", sem), ("b_volume", [vol])):
+            (cls.weights / group).mkdir(parents=True)
+            for k, f in enumerate(files):
+                shutil.copy(f, cls.weights / group / f"m{k}.pt")
+        cls.sem, cls.vol = sem, vol
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_groups_from_folder_and_string(self):
+        from methods.learned.method import GROUP_SEP, weight_groups
+        groups = weight_groups(self.weights)
+        self.assertEqual([g for g, _ in groups], ["a_sem", "b_volume"])
+        self.assertEqual([len(p) for _, p in groups], [2, 1])
+        joined = os.pathsep.join(self.sem) + GROUP_SEP + self.vol
+        self.assertEqual([len(p) for _, p in weight_groups(joined)], [2, 1])
+        self.assertEqual(len(weight_groups(self.sem[0])), 1)
+
+    def test_each_input_goes_to_its_group(self):
+        from methods.learned.method import predict
+        rng = np.random.default_rng(3)
+        image2 = rng.random((64, 64)).astype(np.float32)
+        scores, d = predict(image2, [phase_map(7), np.roll(phase_map(7), 3, 1)], self.weights)
+        self.assertEqual(d["group"], "a_sem")
+        self.assertEqual(d["ensemble"], 2)
+        self.assertIsNone(d["fallback"])
+        vol = np.stack([np.roll(instances(), z, 1) for z in range(6)]).astype(np.int32)
+        image3 = rng.random(vol.shape).astype(np.float32)
+        scores, d = predict(image3, [vol, np.roll(vol, 1, 2)], self.weights)
+        self.assertEqual(d["group"], "b_volume")
+        self.assertEqual(d["ensemble"], 1)
+        self.assertEqual([g["group"] for g in d["domain"]["groups"]], ["a_sem", "b_volume"])
+
+    def test_no_group_accepts_falls_back(self):
+        from methods.learned.evaluate import consensus_scores
+        from methods.learned.method import evaluate, predict
+        masks = [instances(), instances(n=18), np.roll(instances(), 2, 0)]
+        scores, d = predict(np.zeros((64, 64), np.float32), masks, self.weights)
+        self.assertEqual(d["fallback"], "consensus")
+        self.assertIsNone(d["group"])
+        self.assertTrue(all(r.split(":")[0] in ("a_sem", "b_volume") for r in d["domain"]["reasons"]))
+        np.testing.assert_allclose(scores, consensus_scores(masks))
+        with mock.patch.dict(os.environ, {"MASKQC_LEARNED_WEIGHTS": str(self.weights)}):
+            r = evaluate(np.random.default_rng(4).random((64, 64)).astype(np.float32),
+                         [phase_map(5), np.roll(phase_map(5), 2, 0)], {})
+        self.assertTrue(r["available"])
+        self.assertEqual(r["details"]["group"], "a_sem")
+
+    def test_mode_switch_and_default_tta(self):
+        import shutil
+        from methods.learned import method
+        root = Path(self.tmp.name) / "modes"
+        (root / "with_proofread" / "a_sem").mkdir(parents=True, exist_ok=True)
+        shutil.copy(self.sem[0], root / "with_proofread" / "a_sem" / "m.pt")
+        image = np.random.default_rng(6).random((64, 64)).astype(np.float32)
+        masks = [phase_map(4), np.roll(phase_map(4), 2, 1)]
+        modes = {"machine": self.weights, "with_proofread": root / "with_proofread"}
+        env = {k: v for k, v in os.environ.items() if k not in ("MASKQC_LEARNED_WEIGHTS", "MASKQC_LEARNED_TTA")}
+        with mock.patch.dict(method.MODES, modes), mock.patch.dict(os.environ, env, clear=True):
+            r = method.evaluate(image, masks, {})
+            self.assertEqual((r["details"]["mode"], r["details"]["ensemble"]), ("machine", 2))
+            self.assertTrue(r["details"]["tta"])
+            os.environ["MASKQC_LEARNED_MODE"] = "with_proofread"
+            r = method.evaluate(image, masks, {})
+            self.assertEqual((r["details"]["mode"], r["details"]["ensemble"]), ("with_proofread", 1))
+            os.environ["MASKQC_LEARNED_TTA"] = "0"
+            self.assertFalse(method.evaluate(image, masks, {})["details"]["tta"])
+            os.environ["MASKQC_LEARNED_MODE"] = "nonsense"
+            r = method.evaluate(image, masks, {})
+            self.assertFalse(r["available"])
+            self.assertIn("MASKQC_LEARNED_MODE", r["details"]["reason"])
+
+    def test_confidence_levels(self):
+        from methods.learned.method import confidence, predict
+        cal = Path(self.tmp.name) / "confidence.json"
+        cal.write_text(json.dumps({"low": 0.3, "high": 0.8, "source": "test"}))
+        self.assertEqual(confidence([2.0, 1.0, 0.5], cal)["level"], "high")
+        self.assertEqual(confidence([2.0, 1.5], cal)["level"], "medium")
+        self.assertEqual(confidence([2.0, 1.9, 0.0], cal)["level"], "low")
+        self.assertEqual(confidence([2.0, 1.0], cal.with_name("missing.json"))["level"], "uncalibrated")
+        self.assertEqual(confidence([2.0], cal)["level"], "single candidate")
+        (self.weights / "a_sem" / "confidence.json").write_text(json.dumps({"low": 0.0, "high": 1e9}))
+        try:
+            image = np.random.default_rng(8).random((64, 64)).astype(np.float32)
+            _, d = predict(image, [phase_map(6), np.roll(phase_map(6), 5, 0)], self.weights)
+            self.assertEqual(d["confidence"]["level"], "medium")
+            self.assertAlmostEqual(d["confidence"]["margin"], abs(d["logits"][0] - d["logits"][1]), places=9)
+        finally:
+            (self.weights / "a_sem" / "confidence.json").unlink()
+
+    def test_streaming_volume_uses_volume_group(self):
+        import tifffile
+        from methods.learned.streaming import predict_files
+        root = Path(self.tmp.name)
+        vol = np.stack([np.roll(instances(), z, 1) for z in range(6)]).astype(np.uint16)
+        tifffile.imwrite(root / "raw.tif", np.random.default_rng(5).random(vol.shape).astype(np.float32))
+        tifffile.imwrite(root / "c1.tif", vol)
+        tifffile.imwrite(root / "c2.tif", np.roll(vol, 1, 2))
+        scores, d = predict_files(root / "raw.tif", [root / "c1.tif", root / "c2.tif"], self.weights)
+        self.assertEqual(d["group"], "b_volume")
+        self.assertEqual(len(scores), 2)
+
 class TestRecombination(unittest.TestCase):
     def test_counts_match_dice_and_window_update(self):
         from methods.learned.perturbation import dice
@@ -220,6 +350,57 @@ class TestTop1Loss(unittest.TestCase):
             self.assertEqual(x.shape[0], 4)
             self.assertTrue(((y >= 0) & (y <= 1)).all())
 
+
+class TestSharedErrors(unittest.TestCase):
+    def test_same_error_for_every_candidate(self):
+        from methods.learned.perturbation import dice
+        from methods.learned.train import shared_error
+        ref = phase_map(2, (96, 96))
+        ref[:, :20] = 0  # some background, so that dilation and holes have room
+        cands = [ref, np.roll(ref, 1, 1), np.roll(ref, 1, 0)]
+        for op in ("erode", "dilate", "drop_class", "swap_class", "spurious_class", "shift", "holes"):
+            out = shared_error(cands, op, np.random.default_rng(3), strength=4)
+            self.assertEqual(len(out), 3)
+            changed = [~np.equal(a, b) for a, b in zip(cands, out)]
+            if op not in ("shift",):  # the same pixels change in each candidate (up to its own labels)
+                self.assertTrue(any(c.any() for c in changed), op)
+            # the candidates still agree with each other about as much as before
+            self.assertGreater(dice(out[0], out[1])[0], 0.5, op)
+        eroded = shared_error(cands, "erode", np.random.default_rng(1), strength=4)
+        self.assertLess(dice(ref, eroded[0])[0], 1.0)
+        with self.assertRaises(ValueError):
+            shared_error(cands, "nonsense", np.random.default_rng(0))
+
+    @unittest.skipUnless(HAVE_TORCH, "PyTorch not installed")
+    def test_training_with_shared_groups(self):
+        import csv
+        import tifffile
+        from methods.learned import dataset as ds
+        from methods.learned.train import GroupSet, train
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rows, rng = [], np.random.default_rng(0)
+            for i in range(3):
+                ref = phase_map(i, (96, 96))
+                files = {}
+                for name, arr in (("img", rng.random((96, 96)).astype(np.float32)), ("ref", ref.astype(np.uint8)),
+                                  ("a", np.roll(ref, 2, 1).astype(np.uint8)), ("b", np.roll(ref, 3, 0).astype(np.uint8))):
+                    files[name] = root / f"{name}{i}.tif"
+                    tifffile.imwrite(files[name], arr)
+                rows.append(dict(image=files["img"], mask=files["ref"], group=str(i),
+                                 candidates=";".join(str(files[k]) for k in "ab")))
+            with open(root / "m.csv", "w", newline="") as f:
+                w = csv.DictWriter(f, fieldnames=list(rows[0]))
+                w.writeheader()
+                w.writerows(rows)
+            cfg = dict(manifest=str(root / "m.csv"), output=str(root / "runs"), crop=64, candidates=3,
+                       real_fraction=1.0, shared_fraction=1.0, epochs=1, repeats=2, pretrained=False,
+                       device="cpu", val_fraction=0.0, patience=0)
+            refs = ds.load_references(ds.read_manifest(cfg["manifest"]), 0, crop=64, log=lambda m: None)
+            x, y = GroupSet(refs, cfg, True).shared_group(refs[0], refs[0]["real"], np.random.default_rng(2))
+            self.assertEqual(x.shape[0], 3)
+            self.assertTrue(((y >= 0) & (y <= 1)).all())
+            self.assertTrue(Path(train(cfg, log=lambda m: None)["best"]).is_file())
 
 if __name__ == "__main__":
     unittest.main()

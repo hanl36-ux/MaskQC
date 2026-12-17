@@ -1,9 +1,19 @@
 """Learned quality model inference for the MaskQC pipeline.
 
-Loads a checkpoint written by train.py from MASKQC_LEARNED_WEIGHTS or, by default,
-methods/learned/weights/model.pt. MASKQC_LEARNED_WEIGHTS may list several checkpoints
-separated by os.pathsep (";" on Windows, ":" elsewhere); their logits are averaged
-(ensemble). Without PyTorch or weights the method reports available=False with a reason.
+Loads checkpoints written by train.py from MASKQC_LEARNED_WEIGHTS or, by default,
+methods/learned/weights/model.pt, else the folder methods/learned/weights/.
+MASKQC_LEARNED_WEIGHTS may list several checkpoints separated by os.pathsep (";" on Windows,
+":" elsewhere); their logits are averaged (ensemble).
+
+Model groups: a weights folder with one subfolder per group (for example weights/sem/*.pt and
+weights/volume/*.pt), or groups separated by "|" in MASKQC_LEARNED_WEIGHTS. Each group is an
+ensemble trained on one kind of data. For every input the first group (in name order) whose
+training-domain profile accepts it is used; details["group"] names it.
+Modes (MASKQC_LEARNED_MODE, used when MASKQC_LEARNED_WEIGHTS is not set): "machine" (default) loads
+methods/learned/weights/, models trained to rank machine-made candidates only; "with_proofread" loads
+methods/learned/weights/with_proofread/, models for candidate sets that also contain a human-proofread mask.
+Test-time augmentation (8 flips/rotations) is on by default; MASKQC_LEARNED_TTA=0 turns it off.
+Without PyTorch or weights the method reports available=False with a reason.
 Scores are predicted Macro Dice; for volumes they are averaged over evenly spaced slices
 that contain foreground.
 
@@ -16,7 +26,10 @@ reference-free consensus score (mean pairwise Dice) and says so in details["fall
 import os
 from pathlib import Path
 
-DEFAULT_WEIGHTS = Path(__file__).with_name("weights") / "model.pt"
+DEFAULT_DIR = Path(__file__).with_name("weights")
+DEFAULT_WEIGHTS = DEFAULT_DIR / "model.pt"
+GROUP_SEP = "|"
+MODES = {"machine": DEFAULT_DIR, "with_proofread": DEFAULT_DIR / "with_proofread"}
 _CACHE = {}
 
 
@@ -26,7 +39,16 @@ def _unavailable(reason):
 
 
 def weights_path():
-    return Path(os.environ.get("MASKQC_LEARNED_WEIGHTS") or DEFAULT_WEIGHTS)
+    env = os.environ.get("MASKQC_LEARNED_WEIGHTS")
+    if env:
+        return env if GROUP_SEP in env else Path(env)
+    mode = (os.environ.get("MASKQC_LEARNED_MODE") or "machine").strip().lower()
+    if mode not in MODES:
+        raise ValueError(f"Unknown MASKQC_LEARNED_MODE {mode!r}: use " + " or ".join(MODES))
+    base = Path(MODES[mode])
+    if mode == "machine" and ((base / "model.pt").is_file() or not base.is_dir()):
+        return base / "model.pt"  # single-checkpoint install (or nothing installed: names the expected file)
+    return base
 
 
 def split_weights(path):
@@ -34,6 +56,26 @@ def split_weights(path):
     if isinstance(path, (list, tuple)):
         return [Path(p) for p in path]
     return [Path(p) for p in str(path).split(os.pathsep) if p.strip()]
+
+
+def weight_groups(path):
+    """[(name, [checkpoints])] from a list of lists, a folder (checkpoints directly inside form the
+    group "default", each subfolder with checkpoints is a group named after it), a string with
+    groups separated by "|", or a single checkpoint / ensemble (one group "default")."""
+    if isinstance(path, (list, tuple)) and path and all(isinstance(g, (list, tuple)) for g in path):
+        return [(f"group{i + 1}", [Path(p) for p in g]) for i, g in enumerate(path)]
+    if isinstance(path, (str, Path)) and GROUP_SEP in str(path):
+        return [(f"group{i + 1}", split_weights(g)) for i, g in enumerate(str(path).split(GROUP_SEP)) if g.strip()]
+    if isinstance(path, (str, Path)) and Path(path).is_dir():
+        root = Path(path)
+        top = sorted(root.glob("*.pt"))
+        subs = [(d.name, sorted(d.glob("*.pt"))) for d in sorted(root.iterdir()) if d.is_dir()]
+        return ([("default", top)] if top else []) + [g for g in subs if g[1]]
+    return [("default", split_weights(path))]
+
+
+def all_weights(path):
+    return [p for _, paths in weight_groups(path) for p in paths]
 
 
 def load(path):
@@ -77,23 +119,39 @@ def predict(image, masks, path, tta=None, domain_mode=None):
 
     if len(masks) < 1 or any(m.shape != image.shape for m in masks):
         raise ValueError("Need at least one mask with the same shape as the image")
-    paths = split_weights(path)
-    if not paths:
+    groups = [(name, paths) for name, paths in weight_groups(path) if paths]
+    if not groups:
         raise ValueError("No checkpoint given")
     mode = (domain_mode or os.environ.get("MASKQC_LEARNED_DOMAIN") or "consensus").strip().lower()
     if mode not in ("consensus", "unavailable", "off"):
         raise ValueError(f"Unknown domain mode {mode!r}: use consensus, unavailable or off")
-    _, meta, _ = load(paths[0])
-    profile = domain.read_profile(paths[0], meta)
-    inside, reasons, found = (True, [], {}) if mode == "off" else \
-        domain.check(profile, masks, meta["config"].get("max_slices", 16))
-    domain_info = dict(profile=profile is not None, inside=inside, reasons=reasons, features=found, mode=mode)
+    checked, chosen = [], None
+    for name, group_paths in groups:
+        _, meta, _ = load(group_paths[0])
+        profile = domain.read_profile(group_paths[0], meta)
+        inside, reasons, found = (True, [], {}) if mode == "off" else \
+            domain.check(profile, masks, meta["config"].get("max_slices", 16))
+        checked.append(dict(group=name, profile=profile is not None, inside=inside, reasons=reasons))
+        if inside:
+            chosen = (name, group_paths, profile, found)
+            break
+    many = len(groups) > 1
+    if chosen:
+        name, paths, profile, found = chosen
+        domain_info = dict(profile=profile is not None, inside=True, reasons=[], features=found, mode=mode)
+    else:
+        paths = groups[0][1]
+        reasons = [f"{c['group']}: {r}" if many else r for c in checked for r in c["reasons"]]
+        domain_info = dict(profile=any(c["profile"] for c in checked), inside=False, reasons=reasons,
+                           features=found, mode=mode)
+    domain_info.update(group=chosen[0] if chosen else None, groups=checked)
+    inside = chosen is not None
     if not inside:
         if mode == "unavailable":
             raise OutOfDomain("; ".join(reasons))
         scores = np.asarray(consensus_scores(masks), float)
-        return scores, dict(weights=os.pathsep.join(map(str, paths)), slices=[], fallback="consensus",
-                            domain=domain_info, logits=None,
+        return scores, dict(weights=os.pathsep.join(map(str, all_weights(path))), slices=[], fallback="consensus",
+                            domain=domain_info, group=None, logits=None,
                             note="Input outside the training domain of the checkpoint; scores are the "
                                  "reference-free consensus (mean pairwise Dice), not a learned prediction.")
     runs = [_predict_one(image, masks, p, tta) for p in paths]
@@ -101,9 +159,33 @@ def predict(image, masks, path, tta=None, domain_mode=None):
     details = runs[0][1]
     # Average logits over models, then apply the sigmoid in float64 (see _predict_one).
     scores = np.clip(1 / (1 + np.exp(-logits)), 0, 1)
-    details.update(weights=os.pathsep.join(map(str, paths)), ensemble=len(paths),
+    details["confidence"] = confidence(logits, paths[0].parent / "confidence.json")
+    details.update(weights=os.pathsep.join(map(str, paths)), ensemble=len(paths), group=chosen[0],
                    logits=[float(v) for v in logits], fallback=None, domain=domain_info)
     return scores, details
+
+
+def confidence(logits, path):
+    """Ranking confidence from the gap between the two highest logits, with thresholds fixed on held-out
+    data and stored next to the model group (confidence.json: {"low": x, "high": y, "source": "..."}).
+    It says how clearly the first candidate beats the second, not whether either is good: a low level
+    means the top candidates are close to each other."""
+    import json
+    import numpy as np
+    order = np.sort(np.asarray(logits, float))
+    margin = float(order[-1] - order[-2]) if len(order) > 1 else None
+    out = dict(margin=margin, level=None, meaning="How clearly the first candidate beats the second. "
+               "Not a quality estimate: near-equal candidates can be equally good or equally bad.")
+    if margin is None:
+        out["level"] = "single candidate"
+    elif not Path(path).is_file():
+        out["level"] = "uncalibrated"
+    else:
+        cal = json.loads(Path(path).read_text(encoding="utf-8"))
+        out.update(level="high" if margin >= cal["high"] else "medium" if margin >= cal["low"] else "low",
+                   thresholds=dict(low=cal["low"], high=cal["high"]), source=cal.get("source"),
+                   held_out=cal.get("held_out"))
+    return out
 
 
 class OutOfDomain(ValueError):
@@ -132,7 +214,8 @@ def _predict_one(image, masks, path, tta=None):
     crop, classes = cfg.get("crop", 0), cfg.get("class_channels", False)
     if tta is None:
         env = os.environ.get("MASKQC_LEARNED_TTA")
-        tta = cfg.get("tta", False) if env is None else env.strip() not in ("", "0", "false", "False")
+        # On by default: the inference rule chosen on held-out data (8 flips/rotations per window).
+        tta = True if env is None else env.strip() not in ("", "0", "false", "False")
     views = [(k, f) for k in range(4) for f in (False, True)] if tta else [(0, False)]
 
     def score(img, cands):
@@ -185,14 +268,20 @@ def evaluate(image, masks, metadata):
         import torchvision  # noqa: F401
     except ImportError:
         return _unavailable("PyTorch and torchvision are not installed. See methods/learned/README.md.")
-    paths = split_weights(weights_path())
+    try:
+        source = weights_path()
+    except ValueError as e:
+        return _unavailable(str(e))
+    paths = all_weights(source)
     missing = [p for p in paths if not p.is_file()]
     if missing or not paths:
-        return _unavailable(f"No trained weights at {missing[0] if missing else weights_path()}. Train with "
+        return _unavailable(f"No trained weights at {missing[0] if missing else source}. Train with "
                             "methods/learned/train_gui.py and install the checkpoint, or set MASKQC_LEARNED_WEIGHTS.")
     try:
-        scores, details = predict(image, masks, paths)
+        scores, details = predict(image, masks, source)
     except OutOfDomain as e:
         return _unavailable(f"Input outside the training domain of the learned model: {e}")
+    details["mode"] = (os.environ.get("MASKQC_LEARNED_MODE") or "machine").strip().lower() \
+        if not os.environ.get("MASKQC_LEARNED_WEIGHTS") else "custom weights"
     return dict(method="learned", available=True, scores=scores.tolist(),
                 heatmaps=[None] * len(masks), details=details)

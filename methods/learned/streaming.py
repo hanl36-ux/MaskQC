@@ -41,18 +41,29 @@ def predict_files(raw, mask_paths, weights):
     """Same result as method.predict on the full arrays, reading only the slices it uses."""
     if __package__:
         from . import dataset as ds
-        from .method import load, predict, split_weights
+        from . import domain
+        from .method import load, predict, weight_groups
     else:
         import dataset as ds
-        from method import load, predict, split_weights
+        import domain
+        from method import load, predict, weight_groups
     shape, _ = _pages(raw)
     for path in mask_paths:
         if _pages(path)[0] != shape:
             raise ValueError(f"Shape mismatch: {Path(path).name}")
     if len(shape) == 2:
         return predict(_read(raw).astype(np.float32), [_read(p).astype(np.int32) for p in mask_paths], weights)
-    _, meta, _ = load(split_weights(weights)[0])
-    z = ds.pick_slices(foreground_slices(mask_paths, shape[0]), meta["config"].get("max_slices", 16))
+    # Slice count of the first model group trained on volumes (or without a profile).
+    max_slices = None
+    for _, group in weight_groups(weights):
+        if group:
+            _, meta, _ = load(group[0])
+            profile = domain.read_profile(group[0], meta)
+            if max_slices is None or not profile or 3 in profile.get("ndim", []):
+                max_slices = meta["config"].get("max_slices", 16)
+            if not profile or 3 in profile.get("ndim", []):
+                break
+    z = ds.pick_slices(foreground_slices(mask_paths, shape[0]), max_slices or 16)
     image = _read(raw, key=z).astype(np.float32).reshape(len(z), *shape[1:])
     masks = [_read(p, key=z).astype(np.int32).reshape(len(z), *shape[1:]) for p in mask_paths]
     # Every loaded slice has foreground in some candidate, so predict() keeps them all.

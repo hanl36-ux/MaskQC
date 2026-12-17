@@ -76,9 +76,25 @@ The tool only predicts. It never reads `key.csv`, `sample_groundtruth` or refere
 
 ## Inference
 
-`method.py` loads `MASKQC_LEARNED_WEIGHTS` if set, otherwise `methods/learned/weights/model.pt`. Without PyTorch or weights it returns `available=False` with a reason. For volumes it scores up to the trained *Max slices per volume* evenly spaced slices with foreground in any candidate and averages per candidate. Heatmaps are not produced yet.
+`method.py` loads `MASKQC_LEARNED_WEIGHTS` if set, otherwise `methods/learned/weights/model.pt`, otherwise the model groups in the folder `methods/learned/weights/`. Without PyTorch or weights it returns `available=False` with a reason. For volumes it scores up to the trained *Max slices per volume* evenly spaced slices with foreground in any candidate and averages per candidate. Heatmaps are not produced yet.
 
 **Ensemble.** `MASKQC_LEARNED_WEIGHTS` may list several checkpoints separated by `os.pathsep` (`;` on Windows, `:` on Linux and macOS). Their logits are averaged; `details["ensemble"]` gives the count. Train the members with the same settings and different seeds.
+
+**Model groups.** One model rarely covers every kind of data, so several ensembles can be installed side by side, one per kind of data. Put each ensemble in its own subfolder of the weights folder, for example:
+
+```
+methods/learned/weights/
+  1_sem/      seed42.pt seed7.pt seed123.pt   (2D SEM phase maps)
+  2_volume/   model.pt                        (3D volumes)
+```
+
+or separate groups with `|` in `MASKQC_LEARNED_WEIGHTS` (checkpoints inside a group are still separated by `os.pathsep`). For each input the groups are checked in name order with the domain check below, and the first group that accepts the input scores it; `details["group"]` names it and `details["domain"]["groups"]` lists every group checked. If no group accepts the input, `MASKQC_LEARNED_DOMAIN` applies as for a single model.
+
+**Modes.** Without `MASKQC_LEARNED_WEIGHTS`, `MASKQC_LEARNED_MODE` picks the installed models: `machine` (default, `weights/`) ranks machine-made candidates only; `with_proofread` (`weights/with_proofread/`) is for candidate sets that also contain a human-proofread mask. The two need different models: a model trained on machine candidates does not recognise a proofread mask (held-out SEM, 4 candidates including the proofread: Spearman 0.42, top-1 16%, consensus 0.53 / 20%), while a model trained with proofread masks mostly learns to find them (machine candidates only: 0.65 / 56%). `details["mode"]` reports the mode used.
+
+**Test-time augmentation** (8 flips/rotations per window, logits averaged) is on by default because it was the rule chosen on held-out data; `MASKQC_LEARNED_TTA=0` turns it off.
+
+**Confidence.** `details["confidence"]` gives the gap between the two highest logits and a level (high / medium / low) from thresholds stored in `confidence.json` next to the model group (`{"low": x, "high": y, "source": "..."}`). Thresholds are fixed on held-out data; without the file the level is `uncalibrated`. The level says how clearly the first candidate beats the second. It is not a quality estimate: near-equal candidates can be equally good or equally bad. Measured on SEM (machine candidates, thresholds from the dev split, checked once on the final split): top-1 correct for high / medium / low = 81% / 59% / 53% on dev and 86% / 64% / 53% on final.
 
 **Domain check.** A model ranks well only on data like its training data (a model trained on multi-class SEM phase maps scored Spearman 0.02 on binary GUV masks, where the consensus scored 0.94). Training stores a profile of the training references in the checkpoint (`domain.py`): dimensionality, number of label IDs, foreground fraction, connected regions per megapixel and plane size. At inference an input is outside the domain when its dimensionality differs, its label count is outside the training range, or another feature is more than a factor 2 beyond the training range. Only the image and the candidate masks are used. `MASKQC_LEARNED_DOMAIN` sets what happens then:
 

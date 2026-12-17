@@ -32,7 +32,8 @@ DEFAULTS = dict(
     image_dir="", mask_dir="", manifest="", output="",
     size=256, max_slices=16, val_fraction=0.2, seed=42,
     epochs=30, repeats=4, groups_per_batch=8, candidates=4,
-    lr=3e-4, weight_decay=1e-4, rank_weight=1.0, rank_margin=0.01, top1_weight=0.0, top1_temperature=0.005, patience=8,
+    lr=3e-4, weight_decay=1e-4, rank_weight=1.0, rank_margin=0.01, top1_weight=0.0, top1_temperature=0.005,
+    shared_fraction=0.0, shared_ops=("erode", "drop_class", "swap_class", "spurious_class"), shared_max=8, patience=8,
     ops=list(ds.ERRORS), low=1, high=8, max_drop=3, identity=0.2,
     modes=list(ds.MODES), adaptive=False, balance=True, trials=6, slab_half=0,
     real_fraction=0.0, mix_fraction=0.0, crop=0, crops=4, tta=False, consensus=True, class_channels=False,
@@ -91,6 +92,9 @@ class GroupSet:
         rng = np.random.default_rng(key)
         real = ref.get("real")
         n_real = len(real[0]) if real is not None else 0
+        if self.train and cfg["crop"] and n_real >= 1 and cfg["shared_fraction"] and \
+                rng.random() < cfg["shared_fraction"]:
+            return self.shared_group(ref, real, rng)
         if n_real >= 2 and cfg["real_fraction"] > 0 and (not self.train or rng.random() < cfg["real_fraction"]):
             if n_real >= cfg["candidates"]:
                 if self.train and cfg["crop"] and cfg["mix_fraction"] and rng.random() < cfg["mix_fraction"]:
@@ -155,6 +159,31 @@ class GroupSet:
         return (ds.encode(aug(image), [aug(c) for c in out], cfg["consensus"], cfg["class_channels"]),
                 np.asarray(scores, np.float32))
 
+    def shared_group(self, ref, real, rng):
+        """Group whose candidates all carry the SAME error (training only, for absolute quality).
+
+        Real candidates are cut to one window and one shared operation with the same parameters is
+        applied to each of them, so they keep agreeing with each other while their quality drops,
+        which is what the consensus cannot see. A quarter of the groups get no operation. The
+        target is the Macro Dice of the window, i.e. the quality the model actually sees."""
+        cfg, (masks, _) = self.cfg, real
+        crop = cfg["crop"]
+        y, x = ds.pick_windows(masks, crop, 1, rng)[0]
+        ref_w = ds.cut(ref["mask"], y, x, crop).astype(np.int32)
+        pick = rng.integers(len(masks), size=cfg["candidates"])
+        cands = [ds.cut(masks[i], y, x, crop).astype(np.int32) for i in pick]
+        if rng.random() >= 0.25:
+            op = cfg["shared_ops"][int(rng.integers(len(cfg["shared_ops"])))]
+            cands = shared_error(cands, op, rng, cfg["shared_max"])
+        scores = np.array([ds.dice(ref_w, c)[0] for c in cands], np.float32)
+        image = ds.cut(ref["image"], y, x, crop)
+        turns, flip = int(rng.integers(4)), bool(rng.integers(2))
+
+        def aug(a):
+            a = np.rot90(a, turns)
+            return np.ascontiguousarray(a[:, ::-1] if flip else a)
+        return ds.encode(aug(image), [aug(c) for c in cands], cfg["consensus"], cfg["class_channels"]), scores
+
     def real_group(self, ref, real, rng):
         """Group of real candidates with their actual Dice. Training draws a random subset and
         order plus a random flip/rotation (applied to image and masks alike)."""
@@ -174,6 +203,59 @@ class GroupSet:
             image, cands = aug(image), [aug(c) for c in cands]
         return (ds.encode(image, cands, cfg["consensus"], cfg["class_channels"]),
                 scores[pick].astype(np.float32))
+
+
+def shared_error(cands, op, rng, strength=8):
+    """Apply one error with the same parameters to every candidate (see GroupSet.shared_group).
+    erode: shrink every label by k px; dilate: grow labels into background by k px;
+    drop_class: remove one label present in the window; swap_class: relabel one label as another
+    in a random rectangle; spurious_class: paint a random blob with a label; shift: move all
+    labels by k px; holes: punch background holes into labels."""
+    from scipy import ndimage
+    present = sorted({int(v) for c in cands for v in np.unique(c) if v})
+    h, w = cands[0].shape
+    k = int(rng.integers(1, strength + 1))
+    if not present:
+        return cands
+    if op == "erode":
+        def f(m):
+            out = m.copy()
+            for c in present:
+                out[(m == c) & ~ndimage.binary_erosion(m == c, iterations=k)] = 0
+            return out
+    elif op == "dilate":
+        def f(m):
+            return np.where(m == 0, ndimage.grey_dilation(m, size=2 * k + 1), m)
+    elif op == "drop_class":
+        c = present[int(rng.integers(len(present)))]
+        def f(m):
+            return np.where(m == c, 0, m)
+    elif op in ("swap_class", "spurious_class", "holes"):
+        y0, x0 = int(rng.integers(h)), int(rng.integers(w))
+        y1, x1 = min(h, y0 + int(rng.integers(h // 8, h // 2 + 1))), min(w, x0 + int(rng.integers(w // 8, w // 2 + 1)))
+        box = np.zeros((h, w), bool)
+        box[y0:y1, x0:x1] = True
+        if op == "swap_class":
+            a = present[int(rng.integers(len(present)))]
+            b = int(rng.choice([v for v in range(int(max(present)) + 1) if v != a]))
+            def f(m):
+                return np.where(box & (m == a), b, m)
+        elif op == "spurious_class":
+            c = present[int(rng.integers(len(present)))]
+            blob = ndimage.gaussian_filter(rng.random((h, w)), 8) > 0.5
+            def f(m):
+                return np.where(box & blob, c, m)
+        else:
+            holes = ndimage.gaussian_filter(rng.random((h, w)), 4) > 0.53
+            def f(m):
+                return np.where(box & holes & (m > 0), 0, m)
+    elif op == "shift":
+        dy, dx = int(rng.integers(-k, k + 1)), int(rng.integers(-k, k + 1))
+        def f(m):
+            return np.roll(m, (dy, dx), (0, 1))
+    else:
+        raise ValueError(f"Unknown shared operation {op!r}")
+    return [f(c).astype(np.int32) for c in cands]
 
 
 def _label_counts(reference, candidate):
