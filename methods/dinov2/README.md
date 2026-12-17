@@ -164,3 +164,82 @@ The agreement-based default achieved higher mean selected Dice in all three
 groups. These results support keeping the image features separate for
 evaluation. They do not establish improved accuracy or validate heatmap
 localization. The seven volumes give limited evidence about other specimens.
+
+### Shared-grid SEM experiment
+
+Run from the repository root with the verified offline checkpoint and the
+SEM regression directory containing data.csv. Use a fresh output directory.
+
+```sh
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 python -m methods.dinov2.shared --root "$SEM_ROOT" --out "$PRED"
+sha256sum "$PRED"/*.json > predictions.sha256
+python -m methods.dinov2.diagnostics --predictions "$PRED" --evaluation "$EVAL" > metrics.json
+```
+
+Keep the second input to diagnostics separate until the predictions are
+frozen. The evaluation lead supplies a CSV with columns
+`sample,candidate,batch,reference_dice`, one row per candidate. Use the batch
+from the official image table and the macro foreground Dice defined above.
+Never supply references or batches to shared.py. The CLI aborts on an
+unsupported candidate so that a partial run cannot silently inflate accuracy.
+
+Every mask gets the same full field of view, encoded once. The longer side
+has 60 tokens and the shorter one is rounded to preserve aspect ratio.
+All methods project each nonzero class by coverage and average across
+present classes. Missing classes are a limitation of this aggregation.
+
+* Shared uses block 1 and the normalized final block with the existing
+  region score. Without enough pure prototype patches it records a fallback
+  and uses the geometric mean of edge evidence and explained variance.
+* Multilayer uses the normalized mean of unit tokens from blocks 1, 3, 6,
+  9 and 12 in both places, with the same fallback.
+* Local predicts patch coverage from its three most similar other final
+  tokens in a 7 by 7 window. The score is one minus mean absolute error
+  weighted by boundary mass. This checks local consistency without fitting
+  a memory bank. Smooth masks can also score well.
+* Fusion averages the three within-image ranks. Exact ties share credit.
+  All individual scores are independent of candidate count and order.
+  Fusion depends on the alternatives available.
+
+Top-1 uses the lead over the runner-up. Pairwise uses the absolute score
+difference for each of six pairs. A choice succeeds within a tolerance
+if its reference Dice loss versus the best available option is at most
+that tolerance. The random comparator chooses uniformly in each decision.
+The descriptive intervals resample whole images 5,000 times at fixed
+tertile cutoffs. Dependencies between images may narrow these intervals.
+For the probability diagnostic, each of seven batches is held out in turn.
+The other six supply both cutoffs and hit rates with add-one smoothing.
+Compare mean squared probability error (Brier) to a constant rate from the
+same six batches. No ranker or deployment calibration is trained or saved.
+
+#### Results on 169 previously inspected SEM images
+
+All 676 candidates used identical 40 × 60 grids. Both region scorers used
+the fallback in 210 of 2,179 class measurements. The new grid changes
+resolution and support as well as crop alignment. This comparison cannot
+isolate the effect of crop alignment alone.
+
+| Method | Top-1 | Top-1 within 0.01 | Mean selected Dice | Pair winner | Pair within 0.01 |
+|---|---:|---:|---:|---:|---:|
+| Uniform random | 25.00% | 48.82% | 0.9603 | 50.00% | 72.29% |
+| Independent multiscale V2 | 22.49% | 47.34% | 0.9739 | 56.11% | 76.73% |
+| Shared | 22.49% | 45.56% | 0.9743 | 58.28% | 77.91% |
+| Multilayer | 23.08% | 44.97% | 0.9760 | 55.72% | 78.01% |
+| Local | 24.26% | 39.64% | 0.9513 | 52.66% | 74.26% |
+| Fusion | 26.43% | 47.93% | 0.9777 | 56.56% | 78.01% |
+
+Fusion tied for first on 23 images. Its strict Top-1 improvement over
+uniform choice was 1.43 percentage points (image bootstrap 95% interval
+−4.78 to +7.74). Fusion pair decisions use ranks among all four masks.
+For shared, strict pair success by increasing margin was 50.0%, 55.9%,
+68.9%. Held-out Brier improved from 0.2436 to 0.2384 for strict pairs
+and worsened from 0.1759 to 0.1819 for strict Top-1. Do not display these
+rates as calibrated probabilities on new data.
+
+A separate, reference-free similarity rule compares the two masks directly
+using macro foreground Dice over the union of labels. At a threshold of
+0.99, 299 of 1,014 pairs were interchangeable under that rule. Counting all
+of them as successes and requiring the strict winner otherwise gave 71.70%
+for shared and 64.74% for random. This rule cannot establish equivalence of
+downstream measurements. The shared scorer and diagnostics remain separate
+from the default pipeline. No new 3D benchmark was run for these variants.

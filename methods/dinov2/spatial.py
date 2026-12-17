@@ -11,7 +11,7 @@ REGION_WEIGHT = 0.25
 
 @lru_cache(maxsize=40)
 def _blur_matrix(length):
-    """One-dimensional Gaussian operator for a patch grid of at most 37 cells."""
+    """One-dimensional Gaussian operator for a patch grid."""
     radius = int(4 * SIGMA)
     kernel = np.exp(-0.5 * (np.arange(-radius, radius + 1) / SIGMA) ** 2)
     # Filtering the identity gives the linear operator with reflected endpoints.
@@ -75,7 +75,22 @@ class View:
         target = 392 if zoom else min(518, max(448, h, w))
         scale = target / max(h, w)
         rh, rw = max(1, round(h * scale)), max(1, round(w * scale))
-        early, self.features = encode(model, tile, (rh, rw))
+        self._setup(box, (rh, rw), *encode(model, tile, (rh, rw)))
+
+    @classmethod
+    def from_grid(cls, early, final, shape):
+        """Use an already encoded full image with no padding."""
+        if early.shape != final.shape or early.ndim != 3:
+            raise ValueError("Inconsistent patch grids")
+        view = cls.__new__(cls)
+        view._setup((0, 0, *shape), tuple(n * PATCH for n in early.shape[:2]), early, final)
+        return view
+
+    def _setup(self, box, resized, early, features):
+        y, x, bottom, right = box
+        h, w = bottom - y, right - x
+        rh, rw = resized
+        self.features = features
         self.ay = _overlaps(h, rh)
         self.ax = _overlaps(w, rw)
         self.area = np.outer(self.ay.sum(1), self.ax.sum(1))

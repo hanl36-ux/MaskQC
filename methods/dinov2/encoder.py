@@ -38,6 +38,12 @@ def load_model():
 
 def encode(model, image, resized):
     """Keep early features for local evidence and final tokens for regional contrast."""
+    states = encode_layers(model, image, resized, (1,))
+    return states[1], states[12]
+
+
+def encode_layers(model, image, resized, intermediate):
+    """Return selected intermediate blocks plus the normalized final ViT-S block."""
     import torch
     from torch.nn import functional as F
 
@@ -59,6 +65,6 @@ def encode(model, image, resized):
                 raise ValueError("Invalid patch grid from DINOv2")
             return tokens.reshape(*grid, DIM)
 
-        early = patches(outputs.hidden_states[1])
-        final = F.normalize(patches(outputs.last_hidden_state), dim=-1)
-        return early.numpy(), final.numpy()
+        states = {i: patches(outputs.hidden_states[i]).numpy() for i in intermediate}
+        states[12] = F.normalize(patches(outputs.last_hidden_state), dim=-1).numpy()
+        return states
