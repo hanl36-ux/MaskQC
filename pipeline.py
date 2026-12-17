@@ -3,6 +3,8 @@ import copy
 import numpy as np
 
 METHODS = ("traditional", "dinov2", "learned")
+# Order in which a method is trusted for the recommended ranking (validated results first).
+PRIORITY = ("learned", "traditional", "dinov2")
 
 
 def validate(result, method, image, n):
@@ -50,3 +52,37 @@ def run_pipeline(image, masks, metadata, methods=METHODS):
             out[name] = dict(method=name, available=False, scores=None, heatmaps=None,
                              ranking=[], error=f"{type(exc).__name__}: {exc}", details={})
     return out
+
+
+def combine(results, priority=PRIORITY):
+    """Recommended ranking from the per-method results of run_pipeline, by a fixed rule.
+
+    Scores are not averaged across methods (they are uncalibrated, and averaging a strong method
+    with weaker ones lowered held-out accuracy). The recommendation is the ranking of the first
+    method in `priority` that is available and scored the input with its own model (no fallback);
+    if every available method fell back, the first available one is used and flagged. A review
+    flag is raised when the recommendation used a fallback or when most other available methods
+    put a different candidate first. Low ranking confidence alone does not raise the flag: it means
+    the top candidates are close, which says nothing about their absolute quality."""
+    usable = {n: r for n, r in results.items() if r.get("available") and r.get("ranking")}
+    fell_back = lambda n: bool(usable[n].get("details", {}).get("fallback"))
+    primary = next((n for n in priority if n in usable and not fell_back(n)), None)
+    if primary is None:
+        primary = next((n for n in priority if n in usable), None)
+    tops = {n: r["ranking"][0] for n, r in usable.items()}
+    if primary is None:
+        return dict(primary=None, ranking=[], top=None, confidence=None, review=True, tops=tops,
+                    reasons=["No method produced a ranking"])
+    top, reasons = tops[primary], []
+    if fell_back(primary):
+        reasons.append(f"{primary}: input outside the training domain; scores are the "
+                       f"{usable[primary]['details']['fallback']} fallback")
+    others = {n: t for n, t in tops.items() if n != primary}
+    disagree = sorted(n for n, t in others.items() if t != top)
+    if others and len(disagree) > len(others) / 2:
+        reasons.append("Most other methods put a different candidate first: "
+                       + ", ".join(f"{n} -> {others[n]}" for n in disagree))
+    conf = usable[primary].get("details", {}).get("confidence")
+    return dict(primary=primary, ranking=list(usable[primary]["ranking"]), top=top,
+                confidence=conf.get("level") if isinstance(conf, dict) else None,
+                review=bool(reasons), reasons=reasons, tops=tops)
