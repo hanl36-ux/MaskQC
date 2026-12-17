@@ -13,6 +13,7 @@ You give MaskQC one microscopy image (2D, or a 3D volume) and several candidate 
 - [Data use rules](#data-use-rules)
 - [Limitations](#limitations)
 - [Repository layout](#repository-layout)
+- [Attribution and disclosure](#attribution-and-disclosure)
 - [Team](#team)
 
 ## How it works
@@ -205,6 +206,27 @@ INTERFACE.md           method API
 ```
 
 Continuous integration runs the shared tests on Windows and Linux, one job per method with only that method's requirements, and one integration job with everything installed.
+
+## Attribution and disclosure
+
+**Data.** Challenge 1.8 datasets (cryo-FIB lamella SEM, cryo-ET synaptic vesicles, synchrotron-CT placenta) provided by the ML for Microscopy Hackathon 3 organisers.
+
+**Pretrained models.**
+
+- The learned ranker starts from the torchvision ResNet18 ImageNet-1k weights (`ResNet18_Weights.DEFAULT`, BSD-3-Clause).
+- The DINOv2 method uses `facebook/dinov2-small` (Apache-2.0; Oquab et al., *DINOv2: Learning Robust Visual Features without Supervision*, 2023), downloaded at a pinned revision with SHA-256 checks.
+
+**Software.** PyTorch, torchvision, Hugging Face Transformers and safetensors, NumPy, SciPy, tifffile, Pillow.
+
+**External data, used in experiments only.** These sets did not enter the delivered models:
+
+- S. pombe cryo-ET membranes, from the CryoET Data Portal datasets 10000/10001 (CC BY 4.0; doi:10.1101/2022.04.12.488077, doi:10.1038/s41592-022-01746-2);
+- High-Chromium Cast Iron SEM Microstructure Dataset ([Zenodo 21931379](https://zenodo.org/records/21931379));
+- MiNa micro- and nanoplastic SEM dataset ([Zenodo 23627019](https://zenodo.org/records/23627019)).
+
+The DINOv2 validation data and literature are listed in `references/`.
+
+**Work before the event.** The repository was created on 14 December 2026 with only a `.gitignore` and a one-line README. All code, models and results were produced during the hackathon (15–17 December 2026).
 
 ## Team
 
