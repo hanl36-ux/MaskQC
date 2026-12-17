@@ -39,18 +39,22 @@ nothing here is calibrated across images, so compare scores within an image.
 import numpy as np
 
 # Weights were chosen on the SEM development split only (batches 01-03, 75 images):
-# the average of all simplex-grid weightings within 2 points of the best dev top-1.
-# Held-out SEM batches 04-07 (94 images) were scored once afterwards.
-# Texture carries most of the signal; see experiments/RESULTS_traditional.md.
-WEIGHTS = {"boundary": 0.08, "contrast": 0.09, "texture": 0.65, "agreement": 0.06,
-           "fragmentation": 0.12}
+# the mean of all weightings on a 0.1 grid within 2 points of the best dev top-1,
+# exactly as output by methods/traditional/experiments/select_weights.py.
+# Dev 57/75 (76.0%); held-out SEM batches 04-07: 56/94 (59.6%), no ties.
+# An earlier set (0.08/0.09/0.65/0.06/0.12) scored 57/94 but could not
+# be reproduced from the documented procedure, so it was replaced by these values.
+# Texture carries most of the signal. Reproduction: methods/traditional/experiments/.
+WEIGHTS = {"boundary": 0.069, "contrast": 0.092, "texture": 0.646, "agreement": 0.054,
+           "fragmentation": 0.138}
 SMALL_PIECE = 200             # components smaller than this many pixels count as fragments
 # Volumes use different weights. On the 5 annotated cryoET volumes (8 candidates
 # each) the image features did not beat a random pick, while agreement alone came
 # within 0.007 Dice of the best candidate on average. Agreement carries the score;
 # the boundary feature only breaks ties (e.g. two candidates, where agreement is
 # equal by construction). This was observed on those 5 volumes, with no separate
-# held-out set; see experiments/RESULTS_traditional.md.
+# held-out set. sCT (2 annotated volumes) was evaluated afterwards with these weights
+# unchanged: mean Dice gap 0.033 vs 0.054 random. See methods/traditional/experiments/.
 WEIGHTS_3D = {"agreement": 0.95, "boundary": 0.05}
 SIGMAS = (1.0, 2.0, 4.0)      # gradient scales in pixels
 LOCAL_NORM_SIGMA = 15.0       # window for local gradient normalisation
@@ -58,7 +62,7 @@ ZONE_RADIUS = 8               # widening of the disputed zone
 BAND = 5                      # width of inside/outside bands in pixels
 TEXTURE_WINDOWS = (3, 5, 9, 15)  # local-std windows; texture = mean rank over windows
 # ZONE_RADIUS, BAND and multi-window texture were chosen on the SEM dev split
-# (experiments/sweep_texture.py): every multi-window setting scored 68-71% dev top-1.
+# (methods/traditional/experiments/sweep_texture.py): every multi-window setting scored 68-71% dev top-1.
 MIN_PIXELS = 5                # minimum pixels for a band statistic
 MAX_SLICES = 12
 
