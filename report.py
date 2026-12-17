@@ -128,8 +128,8 @@ def card(image, masks, metadata, results, recommendation):
             + (f'<p class="note">{hidden} more candidates are listed in the table only.</p>' if hidden > 0 else "")
             + f'<p>{summary}</p>'
             + (f'<ul class="reasons">{reasons}</ul>' if reasons else "")
-            + "".join(f'<p class="note">Note: {e(x)} (not a review reason when the recommending method '
-                      f'has a calibrated confidence).</p>' for x in rec.get("notes", []))
+            + "".join(f'<p class="note">Note: {e(x)} (for information; not a review reason under '
+                      f'the flag rule).</p>' for x in rec.get("notes", []))
             + f'<table><tr><th>Candidate</th>{"".join(f"<th>{e(n)}</th>" for n in methods)}</tr>{"".join(rows)}</table>'
             + (f'<p class="note">{"; ".join(status)}</p>' if status else "") + "</section>")
 
