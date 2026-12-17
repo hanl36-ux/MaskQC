@@ -13,6 +13,7 @@ You give MaskQC one microscopy image (2D, or a 3D volume) and several candidate 
 - [Data use rules](#data-use-rules)
 - [Limitations](#limitations)
 - [Repository layout](#repository-layout)
+- [Team](#team)
 
 ## How it works
 
@@ -204,6 +205,18 @@ INTERFACE.md           method API
 ```
 
 Continuous integration runs the shared tests on Windows and Linux, one job per method with only that method's requirements, and one integration job with everything installed.
+
+## Team
+
+| Member | Affiliation |
+|---|---|
+| Han Li | University of Washington, Department of Chemistry |
+| Marcus Wu | University of California, Berkeley, College of Letters and Science |
+| Zechen Rui | University of Washington, Department of Chemistry |
+| Selina He | University of Washington, College of Arts and Sciences |
+| Tiantian Yu | University of Washington, College of Arts and Sciences |
+| Minghao Ye | University of Washington, College of Engineering |
+| Chloe Chen | University of Washington, College of Arts and Sciences |
 
 ## Data
 
