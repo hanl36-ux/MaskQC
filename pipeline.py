@@ -68,7 +68,8 @@ def combine(results, priority=PRIORITY):
     The recommendation is the ranking of the first method in `priority` that is available and
     scored the input with its own model (no fallback). If every available method fell back, the
     first available one is used. A review flag is raised when:
-      - the recommending method used a fallback (input unlike its training data);
+      - the recommending method, or a method before it in `priority`, used a fallback (input unlike
+        its training data);
       - its calibrated ranking confidence is "low" (held-out SEM: 53% of low-confidence picks were
         the true best, against 93% of high-confidence picks);
       - it has no calibrated confidence (rule-based methods) and most other methods put a different
@@ -89,6 +90,9 @@ def combine(results, priority=PRIORITY):
     conf = usable[primary].get("details", {}).get("confidence")
     level = conf.get("level") if isinstance(conf, dict) else None
     calibrated = level in CALIBRATED
+    for n in priority[:priority.index(primary)] if primary in priority else []:
+        if n in usable and fell_back(n):
+            reasons.append(f"{n}: input outside the training domain, so {primary} recommends instead")
     if fell_back(primary):
         reasons.append(f"{primary}: input outside the training domain; scores are the "
                        f"{usable[primary]['details']['fallback']} fallback")

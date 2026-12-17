@@ -64,6 +64,8 @@ class Combine(unittest.TestCase):
         r = combine({"traditional": result(["B", "A", "C"]), "dinov2": result([], available=False),
                      "learned": result(["A", "B", "C"], fallback="consensus")})
         self.assertEqual(r["primary"], "traditional")
+        self.assertTrue(r["review"])
+        self.assertIn("learned: input outside the training domain", r["reasons"][0])
         r = combine({"traditional": result([], available=False), "dinov2": result([], available=False),
                      "learned": result(["A", "B", "C"], fallback="consensus")})
         self.assertEqual(r["primary"], "learned")
