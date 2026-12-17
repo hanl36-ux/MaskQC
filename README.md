@@ -94,6 +94,8 @@ methods/learned/weights/
 
 `SHA256SUMS.txt` in the archive lists the checksums. The model folder is chosen automatically: each folder stores a profile of its training data, and the first folder whose profile matches the input is used.
 
+**Default weights and evaluated weights.** After evaluation we retrained the SEM ensemble with the same recipe on all 169 official SEM images (batches 01–07). These are the default `1_sem` weights, so no held-out SEM image is left to score them. The SEM numbers under Results come from the evaluated ensemble trained on batches 01–05. To reproduce them, download `maskqc_learned_weights_evaluated_sem.zip` from the same Release and replace `methods/learned/weights/1_sem/` with its `1_sem/` folder. Label-free checks of the default ensemble on batches 06–07 (machine candidates only): it picks the same candidate as the evaluated ensemble on 40 of 44 images (mean within-image rank correlation 0.93). GUV fluorescence images still fall back to consensus, and cryo-ET and placenta CT still use the 3D model. The 3D model is likewise trained on all 7 annotated volumes. The confidence thresholds are the label-free ones computed for the evaluated ensemble.
+
 ## Results
 
 All numbers are on images that were never used for training or model selection. Each method was evaluated under its own protocol, listed in the table, so compare rows with care.
@@ -109,15 +111,15 @@ Each image has 3 machine-generated candidates; the human-proofread mask serves o
 
 | Method | Protocol | Top-1 | Spearman | Regret |
 |---|---|---|---|---|
-| **learned** (delivered model) | trained on batches 01–05, tested on batches 06–07 (44 images) | **70.5%** (31/44) | **0.784** | **0.0078** |
+| **learned** (evaluated model) | trained on batches 01–05, tested on batches 06–07 (44 images) | **70.5%** (31/44) | **0.784** | **0.0078** |
 | learned (first frozen model) | trained on batches 01–03, selected on 04–05, tested on 06–07 | 65.9% (29/44) | 0.705 | 0.0081 |
 | consensus baseline (mean Dice with the other candidates) | same 44 images | 61.4% | 0.682 | 0.0324 |
 | random pick | same 44 images | 33.3% | 0 | 0.0335 |
 | dinov2 (supervised ranker) | leave-one-batch-out over all 7 batches (169 images) | 66.3% (112/169) | – | mean selected Dice 0.974 |
 
-How we selected the delivered learned model: we first froze the model chosen on the development split and evaluated it once on batches 06–07 (second row). Before seeing any further results, we registered one rule: retrain the same recipe on batches 01–05 and deliver whichever does better on 06–07. The retrained model did better (first row). Batches 06–07 were therefore used twice, and the first-row numbers carry that caveat.
+How we selected the evaluated learned model: we first froze the model chosen on the development split and evaluated it once on batches 06–07 (second row). Before seeing any further results, we registered one rule: retrain the same recipe on batches 01–05 and keep whichever does better on 06–07. The retrained model did better (first row). Batches 06–07 were therefore used twice, and the first-row numbers carry that caveat. The default download is this recipe retrained on all seven batches (see Model weights).
 
-Ranking confidence of the delivered model on the same 44 images (thresholds are the thirds of the margin distribution, computed without labels):
+Ranking confidence of the evaluated model on the same 44 images (thresholds are the thirds of the margin distribution, computed without labels):
 
 | Confidence | Images | Top-1 | Regret |
 |---|---|---|---|
