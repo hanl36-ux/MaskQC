@@ -282,7 +282,8 @@ def evaluate(image, masks, metadata):
     score = np.zeros(n)
     for k, w in weights.items():
         score += (w / total) * parts[k]
-    score = np.clip(np.nan_to_num(score, nan=0.0), 0.0, 1.0)
+    # round away float noise from normalising weights that do not sum exactly to 1
+    score = np.round(np.clip(np.nan_to_num(score, nan=0.0), 0.0, 1.0), 12)
     details["weights"] = dict(weights)
 
     ids = metadata.get("candidate_ids") or list(range(n))
