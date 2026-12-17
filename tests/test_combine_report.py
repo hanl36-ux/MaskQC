@@ -75,6 +75,19 @@ class Report(unittest.TestCase):
             self.assertIn("Recommended: <b>A</b> by <b>learned</b>", html)
             self.assertEqual(html.count("data:image/png;base64,"), 1 + len(masks) + 1)
 
+    def test_many_candidates_and_overview(self):
+        image, masks, meta = demo()
+        masks = masks * 2
+        meta = dict(meta, candidate_ids=list("ABCDEF"))
+        ranking = list("FEDCBA")
+        results = {"learned": dict(available=True, scores=[0.1, 0.2, 0.3, 0.4, 0.5, 0.6], ranking=ranking,
+                                   details={"confidence": {"level": "medium"}})}
+        html = page([card(image, masks, meta, results, combine(results))])
+        self.assertEqual(html.count("data:image/png;base64,"), 1 + 4 + 1)
+        self.assertIn("2 more candidates are listed in the table only", html)
+        self.assertIn('href="#s-demo"', html)
+        self.assertLess(html.index("<th>F</th>"), html.index("<th>A</th>"))  # table follows the ranking
+
 
 class Batch(unittest.TestCase):
     def test_main_all_csv_report(self):

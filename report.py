@@ -16,6 +16,7 @@ import numpy as np
 PALETTE = np.array([(230, 159, 0), (86, 180, 233), (0, 158, 115), (240, 228, 66),
                     (0, 114, 178), (213, 94, 0), (204, 121, 167)], np.float32)
 THUMB = 240
+SHOWN = 4  # candidate thumbnails per card when there are more: the top 3 and the last of the recommended ranking
 
 
 def png_uri(rgb):
@@ -78,14 +79,20 @@ def card(image, masks, metadata, results, recommendation):
     flag = rec.get("review")
     head = (f'<span class="flag">&#9888; Review suggested</span>' if flag
             else '<span class="ok">&#10003; No review flag</span>')
+    order = [c for c in rec.get("ranking") or [] if c in ids] or ids
+    shown = order if len(order) <= SHOWN else order[:SHOWN - 1] + order[-1:]
     tiles = [("Image", png_uri(grey(image)))]
-    tiles += [(f"{c}{' (recommended)' if c == rec.get('top') else ''}", png_uri(overlay(image, m)))
-              for c, m in zip(ids, masks)]
+    for c in shown:
+        k = order.index(c) + 1
+        label = f"{c} (#{k}{', recommended' if c == rec.get('top') else ''})" if rec.get("ranking") else c
+        tiles.append((label, png_uri(overlay(image, masks[ids.index(c)]))))
     tiles.append(("Where candidates disagree", png_uri(disagreement(masks))))
+    hidden = len(ids) - len(shown)
     figs = "".join(f'<figure><img src="{u}" alt="{e(t)}"><figcaption>{e(t)}</figcaption></figure>' for t, u in tiles)
     methods = [n for n in results]
     rows = []
-    for i, c in enumerate(ids):
+    for c in order:
+        i = ids.index(c)
         cells = []
         for n in methods:
             r = results[n]
@@ -111,16 +118,31 @@ def card(image, masks, metadata, results, recommendation):
                + (f", ranking confidence <b>{e(conf)}</b>" if conf else "")
                + ('. <span class="note">Confidence says how clearly the first candidate beats the second, '
                   'not whether it is good.</span>' if conf else ""))
-    return (f'<section class="card" data-review="{int(bool(flag))}"><h2>{e(str(metadata.get("sample_id")))} '
+    sid = str(metadata.get("sample_id"))
+    attrs = (f'id="s-{e(sid)}" data-id="{e(sid)}" data-top="{e(str(rec.get("top")))}" '
+             f'data-primary="{e(str(rec.get("primary")))}" data-conf="{e(str(conf or ""))}" '
+             f'data-n="{len(ids)}" data-review="{int(bool(flag))}"')
+    return (f'<section class="card" {attrs}><h2>{e(sid)} '
             f'<small>{len(ids)} candidates, {"3D (middle slice shown)" if np.ndim(image) == 3 else "2D"}</small> {head}</h2>'
-            f'<div class="tiles">{figs}</div><p>{summary}</p>'
+            f'<div class="tiles">{figs}</div>'
+            + (f'<p class="note">{hidden} more candidates are listed in the table only.</p>' if hidden > 0 else "")
+            + f'<p>{summary}</p>'
             + (f'<ul class="reasons">{reasons}</ul>' if reasons else "")
             + f'<table><tr><th>Candidate</th>{"".join(f"<th>{e(n)}</th>" for n in methods)}</tr>{"".join(rows)}</table>'
             + (f'<p class="note">{"; ".join(status)}</p>' if status else "") + "</section>")
 
 
 def page(cards, title="MaskQC report"):
+    import re
     n, flagged = len(cards), sum('data-review="1"' in c for c in cards)
+    rows = []
+    for c in cards:
+        a = dict(re.findall(r'data-(id|top|primary|conf|n|review)="([^"]*)"', c.split(">", 1)[0]))
+        rows.append(f'<tr><td><a href="#s-{a.get("id", "")}">{a.get("id", "")}</a></td><td>{a.get("n", "")}</td>'
+                    f'<td>{a.get("top", "")}</td><td>{a.get("primary", "")}</td><td>{a.get("conf", "") or "-"}</td>'
+                    f'<td>{"&#9888; review" if a.get("review") == "1" else "&#10003;"}</td></tr>')
+    overview = ("<table><tr><th>Sample</th><th>Candidates</th><th>Recommended</th><th>By</th>"
+                "<th>Confidence</th><th>Flag</th></tr>" + "".join(rows) + "</table>")
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{html.escape(title)}</title><style>
 body{{font:14px/1.5 "Segoe UI",Arial,sans-serif;margin:24px;background:#f7f7f8;color:#1f2328}}
 h1{{font-size:20px;margin:0}} .card{{background:#fff;border:1px solid #d0d7de;border-radius:8px;padding:14px 16px;margin:14px 0}}
@@ -134,4 +156,5 @@ td,th{{padding:3px 10px;border-bottom:1px solid #eaeef2;text-align:left}} tr.top
 <p class="note">Generated {datetime.now():%Y-%m-%d %H:%M}. {n} samples, {flagged} with a review flag. Scores are
 method-specific and compared within one sample only. The recommendation follows a fixed rule (pipeline.combine):
 the first available method in priority order that scored the sample with its own model; no averaging across methods.</p>
+<div class="card">{overview}</div>
 {"".join(cards)}</body></html>"""
