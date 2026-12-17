@@ -250,3 +250,9 @@ See [DEEP_STUDY.md](DEEP_STUDY.md) for the separate SEM experiment with
 proofreads removed before inference, held-batch evaluation, external
 tests, negative controls and reproduction commands. This experiment
 includes supervised research variants and leaves the default API unchanged.
+
+## Full-volume and resolution experiments
+
+See [SCALE_STUDY.md](SCALE_STUDY.md) for the opt-in 3D, tiled and mask-only
+experiments, evaluation splits and external controls. These research entry
+points leave the competition pipeline unchanged.
