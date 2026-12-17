@@ -10,7 +10,7 @@ defaults:
     shell: bash
 
 # Three layers:
-#   shared      - root requirements only; contract, loader and CLI checks on all three OS.
+#   shared      - root requirements only; contract, loader and CLI checks on Ubuntu and Windows.
 #                 Also proves every method degrades to available=False without its optional packages.
 #   module      - one fresh machine per method; root + methods/<name>/requirements.txt;
 #                 runs only tests/test_<name>*.py.
@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

@@ -3,8 +3,10 @@ import numpy as np
 from scipy import ndimage as ndi
 if __package__:
     from .perturbation import perturb
+    from .adaptive import adaptive_object, scaled_steps
 else:
     from perturbation import perturb
+    from adaptive import adaptive_object, scaled_steps
 
 
 def components(mask):
@@ -27,21 +29,29 @@ def components(mask):
     return items
 
 
-def apply_local(mask, items, ops, low, high, seed):
+def apply_local(mask, items, ops, low, high, seed, adaptive=False, all_objects=False):
     rng = np.random.default_rng(seed)
     result = mask.copy()
     changes = []
     choices = rng.permutation(len(items)).tolist()
-    for op in rng.permutation(ops).tolist():
-        for pos, index in enumerate(choices):
+    order = [str(rng.choice(ops))] * len(items) if all_objects else rng.permutation(ops).tolist()
+    for op in order:
+        pool = [choices.pop()] if all_objects else choices
+        for pos, index in enumerate(pool):
             label, region, local = items[index]
             radius = 1 if op == "drop" else int(rng.integers(low,high+1))
+            strength = radius
+            if adaptive and op != "drop":
+                radius = scaled_steps((min(local.shape)+1)//2, strength)
             sub = int(rng.integers(2**32))
             box = tuple(slice(max(0,s.start-radius), min(n,s.stop+radius))
                         for s,n in zip(region,mask.shape))
             before = np.zeros(result[box].shape, bool)
             before[tuple(slice(s.start-b.start,s.stop-b.start) for s,b in zip(region,box))] = local
-            after = perturb(before,op,radius,sub)
+            if adaptive and op != "drop":
+                after, radius = adaptive_object(before,op,strength,sub)
+            else:
+                after = perturb(before,op,radius,sub)
             # Reserve original foreground and all pixels already changed by other objects.
             after &= before | ((mask[box] == 0) & (result[box] == 0))
             if op != "drop" and not after.any():
@@ -53,9 +63,10 @@ def apply_local(mask, items, ops, low, high, seed):
             patch[before] = 0
             patch[after] = label
             changes.append(dict(op=op, radius=radius, seed=sub, label=label,
-                                component=index, box=[[s.start,s.stop] for s in box],
+                                component=index, strength=strength, box=[[s.start,s.stop] for s in box],
                                 changed=changed))
-            choices.pop(pos)
+            if not all_objects:
+                choices.pop(pos)
             break
     return result, changes
 

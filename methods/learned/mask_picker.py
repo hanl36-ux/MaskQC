@@ -64,7 +64,7 @@ def settings(root):
     box = ttk.Frame(win, padding=16)
     box.pack()
     fields = []
-    for i,(label,value) in enumerate([("Variants per mask","10"),("Minimum strength (steps)","1"),("Maximum strength (steps)","12"),("Maximum components to remove","3"),("Random seed (blank for a new seed)","")]):
+    for i,(label,value) in enumerate([("Variants per mask","10"),("Minimum strength (steps or %)","1"),("Maximum strength (steps or %)","12"),("Maximum components to remove","3"),("Random seed (blank for a new seed)","")]):
         ttk.Label(box,text=label).grid(row=i,column=0,sticky="w",pady=4)
         entry=ttk.Entry(box,width=22)
         entry.insert(0,value)
@@ -81,7 +81,15 @@ def settings(root):
         flags.append(v)
     local=tk.BooleanVar(value=False)
     ttk.Checkbutton(box,text="Local mix: apply different errors to separate objects",variable=local).grid(row=9,column=0,columnspan=2,sticky="w")
-    ttk.Label(box,text="Local mix overrides global pairing and removes at most one object.\nUp to 12 trials per variant. The closest valid result is kept if the target is missed.\nEmpty, unchanged and duplicate masks are skipped, so fewer files may be saved.").grid(row=10,column=0,columnspan=2,pady=8)
+    adaptive = tk.BooleanVar(value=False)
+    intra = tk.BooleanVar(value=False)
+    holes = tk.BooleanVar(value=True)
+    cuts = tk.BooleanVar(value=True)
+    ttk.Checkbutton(box,text="Adaptive strength (% of estimated thickness, 1 to 50)",variable=adaptive).grid(row=10,column=0,columnspan=2,sticky="w")
+    ttk.Checkbutton(box,text="Within-object mix: separate sites on one component",variable=intra).grid(row=11,column=0,columnspan=2,sticky="w")
+    ttk.Checkbutton(box,text="Allow internal holes",variable=holes).grid(row=12,column=0,sticky="w")
+    ttk.Checkbutton(box,text="Allow branch cuts",variable=cuts).grid(row=12,column=1,sticky="w")
+    ttk.Label(box,text="Within-object mix takes priority over Local mix. Holes and cuts apply within objects only.\nAdaptive or local modes override global pairing. Removal within an object removes a patch.\nUp to 12 attempts per variant. Empty, duplicate and unchanged results are skipped.").grid(row=13,column=0,columnspan=2,pady=6)
     config={}
     def accept():
         try:
@@ -89,24 +97,69 @@ def settings(root):
             value=fields[4].get().strip()
             seed=int(value) if value else None
             ops=[op for op,v in zip(OPS,flags) if v.get()]
-            if not (1<=count<=10000 and 1<=lo<=hi<=512 and 1<=drop<=512 and ops and (seed is None or seed>=0)):
+            if not (1<=count<=10000 and 1<=lo<=hi<=512 and 1<=drop<=512 and (ops or (intra.get() and holes.get() and cuts.get())) and (seed is None or seed>=0)):
                 raise ValueError
         except ValueError:
             messagebox.showerror("Invalid settings","Choose 1–10,000 variants, values of 1–512 for strength and removal, a nonnegative seed or blank, and at least one operation.",parent=win)
             return
-        config.update(count=count,low=lo,high=hi,max_drop=drop,seed=seed,ops=ops,mix=flags[-1].get(),mode=mode.current(),local=local.get())
+        if adaptive.get() and hi > 50:
+            messagebox.showerror("Invalid range","Set strengths between 1 and 50 percent.",parent=win)
+            return
+        config.update(adaptive=adaptive.get(),intra=intra.get(),holes=holes.get(),cuts=cuts.get(),count=count,low=lo,high=hi,max_drop=drop,seed=seed,ops=ops,mix=flags[-1].get(),mode=mode.current(),local=local.get())
         win.destroy()
-    ttk.Button(box,text="Next: preview labels",command=accept).grid(row=11,column=0,columnspan=2,pady=4)
+    ttk.Button(box,text="Next: preview labels",command=accept).grid(row=14,column=0,columnspan=2,pady=4)
     root.wait_window(win)
     return config
+
+
+def select_input_source(root):
+    """Return folder/files, or None when cancelled."""
+    selection = None
+    window = tk.Toplevel(root)
+    window.title("Mask perturbation")
+    window.resizable(False, False)
+
+    def finish(value=None):
+        nonlocal selection
+        selection = value
+        window.destroy()
+
+    panel = ttk.Frame(window, padding=20)
+    panel.pack(fill="both", expand=True)
+    ttk.Label(
+        panel,
+        text="Choose 2D or 3D segmentation masks from any software.\n"
+             "Use binary or integer label maps (background = 0).",
+        wraplength=440,
+        justify="left",
+    ).pack(anchor="w", pady=(0, 16))
+    buttons = ttk.Frame(panel)
+    buttons.pack(fill="x")
+    folder_button = ttk.Button(
+        buttons, text="Select folder", command=lambda: finish("folder")
+    )
+    folder_button.pack(side="left", padx=(0, 8))
+    ttk.Button(
+        buttons, text="Select files", command=lambda: finish("files")
+    ).pack(side="left", padx=(0, 8))
+    ttk.Button(buttons, text="Cancel", command=finish).pack(side="left")
+    window.protocol("WM_DELETE_WINDOW", finish)
+    window.bind("<Escape>", lambda event: finish())
+    window.wait_visibility()
+    window.grab_set()
+    folder_button.focus_set()
+    root.wait_window(window)
+    return selection
 
 
 def run():
     root = tk.Tk()
     root.withdraw()
-    folder = messagebox.askyesnocancel("Mask perturbation", "Yes: select a folder\nNo: select one or more files\nChoose label maps or trusted Cellpose projects.")
-    if folder is None:
+    source = select_input_source(root)
+    if source is None:
+        root.destroy()
         return
+    folder = source == "folder"
     if folder:
         directory = filedialog.askdirectory()
         if not directory:
