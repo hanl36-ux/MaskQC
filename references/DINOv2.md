@@ -1,7 +1,8 @@
 # DINOv2 data and software register
 
-Applies to the [deep-feature study](../methods/dinov2/DEEP_STUDY.md)
-and [volume and scale study](../methods/dinov2/SCALE_STUDY.md).
+Applies to the [main program](../methods/dinov2/README.md) and the
+[mask-only](../methods/dinov2/MASK_ONLY.md), [tiling](../methods/dinov2/TILING.md)
+and [fusion](../methods/dinov2/FUSION.md) experiments.
 Use the linked snapshots for reproduction. Source datasets, fitted trees
 and model weights are not bundled in the repository. Check each source's
 terms before redistribution.

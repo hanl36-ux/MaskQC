@@ -1,91 +1,91 @@
-# MaskQC · Frozen DINOv2 image evidence
+# Method 2｜DINOv2 显微分割质量评估程序
 
-The default pipeline evaluates each supplied segmentation against the image. The same
-mask has the same score whether it is alone or accompanied by other candidates.
-No fitting, reference labels, model IDs, agreement weights or candidate-count
-switch enter this score. The traditional and learned methods remain independent.
+给定同一显微图像的多个候选 Mask，程序比较各候选与图像特征的吻合程度，给出排序与建议复核的位置。推理不读取人工标注。训练监督排序器和验证实验结果时才使用参考标注（GT）。
 
-## Combined research entry point
+**实验分册**　[Mask-only](MASK_ONLY.md) · [高分辨率分块](TILING.md) · [融合](FUSION.md) · [数据与工具来源](../../references/DINOv2.md)
 
-Install the dependencies and verified checkpoint below before running.
-Pass only aligned prediction TIFFs in candidate order. Exclude reference masks.
-For SEM, remove the proofread option first. Use at least three predictions
-for informative peer consensus.
+## 1　选择运行入口
+
+| 任务 | 入口 | 主要输出 |
+|---|---|---|
+| 从项目主程序调用 | `python main.py --method dinov2` | 独立评分、15 项诊断量和原尺寸风险图 |
+| 2D 或 3D 固定规则对比 | `python -m methods.dinov2` | 整图、分块、Mask-only、融合四组相对分数 |
+| 已训练的三选一 SEM 排序 | `python -m methods.dinov2.deploy` | 排序分数、领先者复核建议、风险网格 |
+
+主程序的[默认评分器](method.py)独立评价每个候选，结合边界对齐、区域分离和局部特征解释度。下文的八维研究方法会比较同一图像的候选。只有 `deploy` 加载监督模型。不同入口的分数范围和含义不同，不能跨图像比较。
+
+### 安装与输入
+
+在仓库根目录使用 Python 3.11。第一次运行权重命令会下载并验证两个文件的 SHA-256，推理可离线运行。
 
 ```bash
-python -m methods.dinov2 --raw image.tif a.tif b.tif c.tif > scores.json
-python -m methods.dinov2 --raw volume.tif --depth 16 a.tif b.tif c.tif > ct.json
-python -m methods.dinov2 a.tif b.tif c.tif > consensus.json
-```
-
-With raw data this returns global, tiled, mask-only and global-plus-tile
-scores as separate vectors. Larger scores rank higher within each vector.
-2D semantic inputs also produce global risk grids and leader review.
-ZYX inputs use binary foreground, with depth 8 for CryoET by default.
-Omit the raw input to run only mask consensus. Scores are relative,
-with no probability calibration. The supervised SEM head remains an
-explicit [deployment option](DEEP_STUDY.md#using-a-trained-scorer-on-new-inputs).
-See [volume experiments](SCALE_STUDY.md) and the
-[data and tool register](../../references/DINOv2.md).
-
-## Run from the repository root
-
-Use Python 3.11. For a CPU-only machine install the appropriate PyTorch wheel
-first if needed. Compressed official TIFF stacks may need the extra codecs.
-
-```sh
-python -m pip install -r methods/dinov2/requirements.txt
-python -m pip install -r methods/dinov2/requirements-extra.txt
+python -m pip install -r methods/dinov2/requirements.txt \
+  -r methods/dinov2/requirements-extra.txt \
+  transformers==4.57.6 scikit-learn==1.8.0
 python -m methods.dinov2.weights
-python main.py --method dinov2
-python main.py --volume --method dinov2
-python -m unittest discover -s tests -p 'test_dinov2*.py' -v
-python -m methods.dinov2.benchmark --split dev
+python -m methods.dinov2 --raw image.tif a.tif b.tif c.tif > scores.json
 ```
 
-Only the explicit weights command contacts Hugging Face. It checks the two
-SHA-256 digests in weights.py. To reuse existing files, set MASKQC_DINOV2_DIR
-to the directory with config.json and model.safetensors. Inference uses the
-pinned [ViT-S/14 checkpoint](https://huggingface.co/facebook/dinov2-small/tree/ed25f3a31f01632728cabb09d1542f84ab7b0056)
-in CPU evaluation mode with gradients disabled. The score is unavailable with
-a reason when assets are missing. Tests using simulated embeddings validate
-geometry and invariants. PretrainedCPU exercises the actual weights and
-reports a skip when prerequisites are missing. The procedural benchmark
-measures ranking against known perturbations only.
+提供同一坐标系、同一尺寸的灰度 TIFF 和非负整数 Mask。二维按 YX、体积按 ZYX 排列，0 是背景。二维保留类别，三维将非零值合为前景。排除空 Mask、没有背景的 Mask 和未配准的输入。官方 SEM 的四个选项含人工校对版，先用附录的准备步骤剔除它。
 
-## How the score works
+在 `scores.json` 中按 `candidates` 顺序读取 `scores.global`，从高到低排序，并列最高都保留。`features.global` 每行对应一个候选。其余三个评分字段各自独立，详见分册。
 
-1. Replicate normalized grayscale across three channels and apply the pretrained
-   normalization. Clamp the full field's long side to 448–518 pixels, preserve
-   aspect ratio and replicate-pad the bottom/right to a multiple of 14.
-   Encode once per informative plane. Retain first-block and last-block 384-D
-   tokens, excluding CLS. Candidate regions project to exact area fractions
-   on the patch grid, excluding padding.
-2. Weight horizontal/vertical first-block cosine distances by the absolute
-   change in coverage to obtain edge evidence E. For final tokens, pool
-   normalized prototypes on the boundary, just inside and just outside.
-   Interior coverage is at least 90%, exterior at most 10%. Use a two-patch
-   band and handle boundaries between pure patches explicitly. With cosine
-   distances d = 1 − cosine, S = (2 d_io + d_bi + d_bo) / 8.
-3. Remove a Gaussian trend (sigma 5 patches) from both coverage and early
-   features. R² is the squared norm of their weighted covariance divided by
-   coverage variance times total feature variance. Each view scores
-   sqrt(R² × (0.75 E + 0.25 S)). These are heuristic within-image scores.
-4. For downsampled images, also sample up to two disjoint 224-pixel windows
-   centered on boundary-rich tiles. Average the full score and the mean of
-   supported local scores. If global support is insufficient, try up to two
-   56-pixel windows around dense foreground instead. Combine their mean with
-   sqrt(E × R²) by geometric mean when both global terms exist. Otherwise use
-   the supported local mean. Each local crop resizes to long side 392, with
-   up to 16 views cached per slice. Sparse sampling can miss distant errors.
-5. Average supported foreground IDs per slice, then supported slices equally.
-   Binary masks use nonzero foreground. Semantic and instance IDs are assessed
-   separately. Record missing evidence for empty, full, constant, tiny or
-   unsupported regions. A fully unsupported candidate has null image_score,
-   abstained=true, no heatmap and interface score 0. If all abstain, the
-   method is unavailable. Review missing evidence before interpreting ties.
+## 2　从图像到八维特征
 
-## Inspect results and pass features to the integration owner
+[编码器](encoder.py)把灰度复制到三个通道，使用冻结的 ViT-S/14。每个图块得到 384 维向量。将 Mask 按面积投影到相同网格，每个位置保留前景占比。不同候选共享图像编码。[深层特征实现](deep.py)对存在的前景类别分别计算，再取类别均值。
+
+| 顺序及字段 | 计算方式 | 解释 |
+|---|---|---|
+| D1 edge | 相邻前景占比变化与第 1 层特征距离的余弦相似度 | 边界是否跟随视觉变化 |
+| D2 separation | 最终层前景与背景原型的余弦距离 | 内外区域能否区分 |
+| D3 coherence | 最终层前景单位向量均值的模长 | 已选区域是否一致，漏分也可能得高分 |
+| D4 predictability | 用其他空间分组的第 6 层原型预测留出区域 | 同类特征能否在别处重现 |
+| D5 attention | 前景和背景指向前景的末层注意力差 | 模型注意力是否支持分区 |
+| D6 graph | 第 6 层特征构建 12 近邻图，计算归一化关联 | 相似图块是否落在同一区域 |
+| D7 agreement | 12 层边界吻合度均值减标准差 | 边界证据是否跨层稳定 |
+| D8 local | 1 减去边界加权的局部占比预测误差 | 相似邻居是否支持局部标签 |
+
+固定规则按图像在候选间逐维标准化，取八维均值。二维再映射到 0–1，三维保留相对值。某类被完全漏掉时，按现有类别求平均可能掩盖该错误。
+
+## 3　监督排序与 Practical Equivalence
+
+[排序器](research.py)使用两个网格宽度 36、60。完整模型每个尺度使用八维特征和 12 个逐层边界分数，再拼接原值、标准化值和去均值结果。Extra Trees 的 256 棵树学习识别同图中参考 Dice 最高的候选。训练时按批次留出评估，同一图的三个候选始终在一起。模型不读取候选名称或生成器 ID。
+
+```bash
+python -m methods.dinov2.deploy --model "$OUT/full.json" \
+  --raw image.tif --masks a.tif b.tif c.tif --out new_case
+```
+
+需要附录生成的模型和一个尚不存在的输出目录。`new_case/decision.json` 包含 `scores`、`records`、`large_gaps`、`decision`。索引从 0 开始。特征差距超过训练数据第 90 百分位会被标记，仍需结合图像判断方向。
+
+**只检查与第一名分差不超过 0.12 的候选。** 例如 0.82、0.77、0.30 只比较前两名。0.82、0.40、0.39 直接返回 clear。多人接近时逐个与领先者比较，取最需谨慎的结论。该步骤不改变排名。
+
+| 状态 | 两个候选之间必须同时满足的条件 | 建议 |
+|---|---|---|
+| equivalent | 类别平均 Dice ≥ 0.99，边界 F1 ≥ 0.95，最大相对面积误差 ≤ 2% | 核对下游容差后考虑互换 |
+| similar | 未达到上一档，三项分别 ≥ 0.95、≥ 0.80、≤ 10% | 检查差异区域 |
+| different | 其余接近第一名的候选 | 优先人工复核 |
+
+二维边界允许 3 像素切比雪夫距离。只有相近 SEM 场景下的完整模型才适合显式加入 `--sem-calibration`。置信值估计的是所选 Dice ≥ 0.90 且距最优 ≤ 0.01 的历史成功率，按状态加一平滑，少于 10 例不输出。它不能解释为严格第一名概率或科研等效证明。未经校准时保留空值。
+
+## 4　局部错误热力图
+
+| 入口 | 在哪里查看 | 空间含义 |
+|---|---|---|
+| 二维统一入口 | JSON 中的 `global_risk_grids` 和 `global_review` | 每个候选一张整图网格，复核针对整图排序 |
+| 二维监督入口 | `new_case/risk.npy` 和记录中的 `peak_yxyx` | 第 0 维是候选，峰值框使用原图坐标 |
+| 默认管道 | Python 返回值中的 `heatmaps` 和 [review_regions](review.py) | 预算允许时返回原尺寸图或体积 |
+
+二维网格将邻域占比误差与分类方向冲突相加，截到 0–1，再取类别间最大风险。数值大表示值得复核。先看峰值框，再检查内外边界和漏分。网格分辨率有限，插值不能恢复真实像素边界。
+
+```python
+import numpy as np
+risk = np.load("new_case/risk.npy")
+print(risk.shape)
+print(np.unravel_index(risk.argmax(), risk.shape))
+```
+
+默认管道超过 128 MiB 热力图预算时省略整幅图，放弃评分的候选也可能返回空图。获取默认体积管道的复核位置可运行以下示例。统一入口的三维输出只提供分数、特征和有效覆盖率。
 
 ```python
 from loader import demo
@@ -103,179 +103,83 @@ print(result["ranking"])
 print(list(review_regions(result, masks)))
 ```
 
-The feature vector has 15 entries in the order declared by features.py.
-Nine global statistics cover three cosines, edge evidence, separation, R²
-and three within-region token variances. The remaining entries are global
-score, local score, absolute scale gap, fraction of supported slices,
-adjacent foreground cosine and final image score. Null means unmeasured.
-The adjacent cosine compares pooled final tokens of the foreground union on
-consecutive supported planes only. It is a diagnostic feature for Algorithm 3.
-It assumes voxel adjacency and does not impose a smoothness preference.
-Exclude the final score when training a combiner if it duplicates its inputs.
+## 5　CryoET 与胎盘 CT 全体积评估
 
-Dense heatmaps show one minus local edge evidence on mask transitions and zero
-elsewhere, taking the maximum across scales and classes. They are review
-signals, not calibrated probabilities. The CLI omits arrays. Above 128 MiB
-for the batch, use per-region peak boxes and review_first (roughly 10% of
-planes, unresolved first, then low scoring). Coordinates are zero-based
-[y0,x0,y1,x1] with exclusive ends. Optional review_regions flags peaks where
-candidates disagree without altering features, heatmaps or rankings. For
-instance IDs only foreground occupancy is comparable across masks. Shared
-errors and missing objects with no predicted boundary can go undetected.
-
-## Evaluation and data separation
-
-Use the original archives linked from the root README. Place data.csv beside
-data/ for SEM. For 3D keep image/ and segmentations/ together. Give each run
-a new output directory. Use one or more --sample flags to restrict the run.
-
-```sh
-python -m methods.dinov2.export --cohort sem --root PATH_TO_SEM --out outputs/sem --sample img_0001
-python -m methods.dinov2.export --cohort cryoet --root PATH_TO_CRYOET --out outputs/cryoet
-python -m methods.dinov2.export --cohort ct --root PATH_TO_CT --out outputs/ct
+```bash
+python -m methods.dinov2 --raw cryo.tif --depth 8 a.tif b.tif c.tif > et.json
+python -m methods.dinov2 --raw ct.tif --depth 16 a.tif b.tif c.tif > ct.json
 ```
 
-The regression exporter requires the published sample IDs, original raw TIFF
-hashes and expected candidate counts. Re-encoded TIFF files will fail this
-check. The generic pipeline can still evaluate new images for a later test.
-Exports contain scores and features in original candidate order and the
-ranking in descending score order. Keep outputs outside version control.
-Freeze predictions before an evaluator uses references. Never score a preview.
+示例使用三个候选，实际运行传入同一体积的全部预测。程序连续读取整个 Z 轴，按组取图像均值和前景占比。最后一组按实际层数加权。整图最长边为 20 个 token。对缺乏前景背景对比的区域不计权重，`support` 记录有效体素占比。若某候选完全没有可用证据，程序报错。
 
-| Source | Use |
-|---|---|
-| [SEM](https://zenodo.org/records/24786597), 169 public images | Regression only, four candidates per image |
-| [CryoET](https://zenodo.org/records/24830753), five public reference volumes | Regression only, eight candidates per volume |
-| [CT](https://zenodo.org/records/24831145), two public reference volumes | Regression only, ten candidates per volume |
-| Other official 3D volumes | Outside this run. Unlabelled cases cannot establish reference accuracy |
-| Organizers' second 169 SEM images | Reserved for final blind evaluation, unavailable locally |
-| [Lucchi EM](https://www.epfl.ch/labs/cvlab/data/data-em/) test volume | Reserved external test source. Leave untouched until the protocol is frozen |
+这是 2.5D 评分，沿 Z 轴平均可能掩盖薄层错误。验证时使用原始体素计算三维指标。以下仅包含有 GT 的 7 个官方体积，共 60 个候选，另有 60 个无 GT 体积未运行。
 
-The team has already examined outcomes on all 176 regression cases. Do not
-use them for training or claim independent generalization. Keep every source
-specimen, all its slices, crops and perturbations together. Before external
-testing confirm license, specimen independence, candidate provenance and
-label correspondence with the data owner. Do not tune on final results.
-
-### Regression results for 08b2dd5
-
-Local CPU run on Python 3.11.18, torch 2.8.0+cpu and transformers 4.57.6.
-The team archive's default ranking was dominated by candidate agreement.
-Its image score is also shown separately. The independent scorer here uses
-image evidence for all candidate counts. All 736 candidates were scored.
-Full volumes were used. The evaluation matched frozen outputs to previously
-computed candidate-reference Dice by sample and candidate identifiers.
-
-| Source | Ranking | Top-1 hits | Mean selected Dice | Mean Spearman |
+| 官方数据 | 覆盖范围 | 整图严格命中 | 所选平均 Dice | 逐例最优平均 Dice |
 |---|---|---:|---:|---:|
-| SEM | Archive default | 46/169 | 0.9857 | 0.551 |
-| SEM | Archive image score | 44/169 | 0.9736 | 0.101 |
-| SEM | Independent multiscale | 38/169 | 0.9739 | 0.148 |
-| CryoET | Archive default | 2/5 | 0.8789 | 0.819 |
-| CryoET | Archive image score | 0/5 | 0.8471 | 0.048 |
-| CryoET | Independent multiscale | 0/5 | 0.8371 | 0.095 |
-| CT | Archive default | 0/2 | 0.8906 | 0.756 |
-| CT | Archive image score | 1/2 | 0.8314 | 0.207 |
-| CT | Independent multiscale | 1/2 | 0.8314 | 0.207 |
+| CryoET | 5 例、515 层，每例 8 个候选 | 0/5 | 0.8648 | 0.8867 |
+| 胎盘 CT | 2 例、1,024 层，每例 10 个候选 | 1/2 | 0.8314 | 0.9239 |
 
-Top-1 counts any choice attaining the maximum reference Dice. SEM uses the
-proofread slot and averages Dice over the union of nonzero classes. Volumes
-use binary foreground Dice. Spearman compares scores with reference Dice
-within each sample. All means weight samples equally. Relative to the
-archive's image score, SEM rank correlation increased while exact hits fell.
-The agreement-based default achieved higher mean selected Dice in all three
-groups. These results support keeping the image features separate for
-evaluation. They do not establish improved accuracy or validate heatmap
-localization. The seven volumes give limited evidence about other specimens.
+**失败案例 WL011。** 候选 190 的内部一致性比组内均值高 2.90 个标准差。其精确率为 98.43%，召回率仅 57.61%，Dice 为 0.7268。最优候选 039 的 Dice 为 0.9119。人工复核应同时检查 Mask 外的相似组织，避免遗漏目标的大块区域。
 
-### Shared-grid SEM experiment
+## 6　如何解释实验结果
 
-Run from the repository root with the verified offline checkpoint and the
-SEM regression directory containing data.csv. Use a fresh output directory.
+- 严格 Top-1 以 GT Dice 最高为正确，预测并列平分命中。成对正确率排除真实质量相同的对，预测并列计半分。每张图或每个体积等权。
+- Dice 损失是逐例最优减所选。综合质量取 Dice、边界 F1、1 减相对大小误差的均值。大小误差除以较大的面积或体积。二维取最差类别的面积误差，三维用六邻域内表面，容许一个面相邻体素。
+- 官方 SEM 共 169 张，完整树模型按 7 个批次轮流留出，严格命中 112/169，平均 Dice 0.9741，90.53% 的选择损失不超过 0.01。改用综合质量后，29 张的最优候选发生变化。
+- 90 张进入领先者复核。达到代理成功标准的数量分别为 equivalent 34/34、similar 37/37、different 7/19。分组校准在内部留批次预测上估计，外层留出验证。样本少且指标共享重叠信息，不能将前两组理解为必然正确。
+- 在 UroCell 的 3 个外部体块、48 张切片上，完整树模型严格命中 24/48，平均 Dice 0.8346。简化为每尺度八维的树模型命中 32/48，平均 Dice 0.8442。切片相关，不能视为 48 个独立样本。
 
-```sh
-OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 python -m methods.dinov2.shared --root "$SEM_ROOT" --out "$PRED"
-sha256sum "$PRED"/*.json > predictions.sha256
-python -m methods.dinov2.diagnostics --predictions "$PRED" --evaluation "$EVAL" > metrics.json
+## 附录　复现两轮实验
+
+在 Bash 中先设置路径变量。`SEM_ROOT` 包含 data.csv，`KEY` 指向单独的 key.csv，`OUT` 使用新的实验目录，预留约 15 GiB。下列命令将候选提取与 GT 评估隔离。只有需要重新训练或复现论文指标时才需执行。
+
+```bash
+export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1
+python -m methods.dinov2.sem_features prepare --root "$SEM_ROOT" --key "$KEY" --folder "$OUT"
+python -m methods.dinov2.sem_features infer --folder "$OUT"
+python -m methods.dinov2.sem_features freeze --folder "$OUT"
+python -m methods.dinov2.sem_features reference --folder "$OUT"
+python -m methods.dinov2.sem_study --folder "$OUT" --manifest "$OUT/inputs.json" --mapping "$OUT/evaluation.json"
+python -m methods.dinov2.leader --folder "$OUT" --manifest "$OUT/inputs.json"
+python -m methods.dinov2.ablate --folder "$OUT"
+for i in 0 1 2; do
+  python -m methods.dinov2.negative_control --folder "$OUT" --manifest "$OUT/inputs.json" --shard "$i"
+done
+python -m methods.dinov2.negative_control --folder "$OUT" --manifest "$OUT/inputs.json"
+python -m methods.dinov2.deploy --folder "$OUT" --model "$OUT/full.json"
+python -m methods.dinov2.deploy --folder "$OUT" --model "$OUT/no-agreement.json" --omit-agreement
 ```
 
-Keep the second input to diagnostics separate until the predictions are
-frozen. The evaluation lead supplies a CSV with columns
-`sample,candidate,batch,reference_dice`, one row per candidate. Use the batch
-from the official image table and the macro foreground Dice defined above.
-Never supply references or batches to shared.py. The CLI aborts on an
-unsupported candidate so that a partial run cannot silently inflate accuracy.
+复现外部验证时，将 UroCell 检出到 `$OUT/uro`。只有完整模型提供数值校准。简化树模型可用以下命令导出。
 
-Every mask gets the same full field of view, encoded once. The longer side
-has 60 tokens and the shorter one is rounded to preserve aspect ratio.
-All methods project each nonzero class by coverage and average across
-present classes. Missing classes are a limitation of this aggregation.
+```bash
+python -m methods.dinov2.deploy --folder "$OUT" --model "$OUT/summary-only.json" --summary-only
+URO="$OUT/uro"
+python -m methods.dinov2.urocell --root "$URO" --rules "$OUT/rules.json" --out "$OUT/external"
+for i in 0 1 2; do
+  python -m methods.dinov2.uro_ablation --root "$URO" --folder "$OUT" --block "$i"
+done
+```
 
-* Shared uses block 1 and the normalized final block with the existing
-  region score. Without enough pure prototype patches it records a fallback
-  and uses the geometric mean of edge evidence and explained variance.
-* Multilayer uses the normalized mean of unit tokens from blocks 1, 3, 6,
-  9 and 12 in both places, with the same fallback.
-* Local predicts patch coverage from its three most similar other final
-  tokens in a 7 by 7 window. The score is one minus mean absolute error
-  weighted by boundary mass. This checks local consistency without fitting
-  a memory bank. Smooth masks can also score well.
-* Fusion averages the three within-image ranks. Exact ties share credit.
-  All individual scores are independent of candidate count and order.
-  Fusion depends on the alternatives available.
+全体积和三份分册共用下列批处理。设置 `ET`、`CT` 为官方数据根目录，`RUN` 为新输出目录。`EXT` 下按发布结构放置 imagesTr、labelsTr、tomogram、annotation/Membrane。只复现官方 3D 时可仅保留函数及 cryoet、ct 两行，无需外部生成和错位实验。
 
-Top-1 uses the lead over the runner-up. Pairwise uses the absolute score
-difference for each of six pairs. A choice succeeds within a tolerance
-if its reference Dice loss versus the best available option is at most
-that tolerance. The random comparator chooses uniformly in each decision.
-The descriptive intervals resample whole images 5,000 times at fixed
-tertile cutoffs. Dependencies between images may narrow these intervals.
-For the probability diagnostic, each of seven batches is held out in turn.
-The other six supply both cutoffs and hit rates with add-one smoothing.
-Compare mean squared probability error (Brier) to a constant rate from the
-same six batches. No ranker or deployment calibration is trained or saved.
+```bash
+SEM="$OUT"
+DEEP="$OUT"
+python -m methods.dinov2.scale_run generate "$EXT" "$RUN"
+run_scale_group() {
+    python -m methods.dinov2.scale_run "$1" "$2" "$RUN" &&
+    python -m methods.dinov2.scale_report "$1" "$2" "$RUN" --deep "$DEEP" &&
+    python -m methods.dinov2.mask_control "$1" "$2" "$RUN" &&
+    python -m methods.dinov2.mask_control "$1" "$2" "$RUN" --report
+}
+run_scale_group cryoet "$ET"
+run_scale_group ct "$CT"
+run_scale_group spleen "$EXT"
+run_scale_group membrane "$EXT"
+run_scale_group sem "$SEM/inputs.json"
+run_scale_group uro "$DEEP"
+python -m methods.dinov2.scale_shift "$EXT" "$RUN"
+```
 
-#### Results on 169 previously inspected SEM images
-
-All 676 candidates used identical 40 × 60 grids. Both region scorers used
-the fallback in 210 of 2,179 class measurements. The new grid changes
-resolution and support as well as crop alignment. This comparison cannot
-isolate the effect of crop alignment alone.
-
-| Method | Top-1 | Top-1 within 0.01 | Mean selected Dice | Pair winner | Pair within 0.01 |
-|---|---:|---:|---:|---:|---:|
-| Uniform random | 25.00% | 48.82% | 0.9603 | 50.00% | 72.29% |
-| Independent multiscale V2 | 22.49% | 47.34% | 0.9739 | 56.11% | 76.73% |
-| Shared | 22.49% | 45.56% | 0.9743 | 58.28% | 77.91% |
-| Multilayer | 23.08% | 44.97% | 0.9760 | 55.72% | 78.01% |
-| Local | 24.26% | 39.64% | 0.9513 | 52.66% | 74.26% |
-| Fusion | 26.43% | 47.93% | 0.9777 | 56.56% | 78.01% |
-
-Fusion tied for first on 23 images. Its strict Top-1 improvement over
-uniform choice was 1.43 percentage points (image bootstrap 95% interval
-−4.78 to +7.74). Fusion pair decisions use ranks among all four masks.
-For shared, strict pair success by increasing margin was 50.0%, 55.9%,
-68.9%. Held-out Brier improved from 0.2436 to 0.2384 for strict pairs
-and worsened from 0.1759 to 0.1819 for strict Top-1. Do not display these
-rates as calibrated probabilities on new data.
-
-A separate, reference-free similarity rule compares the two masks directly
-using macro foreground Dice over the union of labels. At a threshold of
-0.99, 299 of 1,014 pairs were interchangeable under that rule. Counting all
-of them as successes and requiring the strict winner otherwise gave 71.70%
-for shared and 64.74% for random. This rule cannot establish equivalence of
-downstream measurements. The shared scorer and diagnostics remain separate
-from the default pipeline. No new 3D benchmark was run for these variants.
-
-### Three-way deep evidence study
-
-See [DEEP_STUDY.md](DEEP_STUDY.md) for the separate SEM experiment with
-proofreads removed before inference, held-batch evaluation, external
-tests, negative controls and reproduction commands. This experiment
-includes supervised research variants and leaves the default API unchanged.
-
-## Full-volume and resolution experiments
-
-See [SCALE_STUDY.md](SCALE_STUDY.md) for the opt-in 3D, tiled and mask-only
-experiments, evaluation splits and external controls. These research entry
-points leave the competition pipeline unchanged.
+`scale_run` 输出每例 JSON，`scale_report` 在读取测试标注前写入校验值，随后生成各组的候选、逐例和汇总 CSV。`mask_control` 生成独立重叠对照。`scale_shift` 使用人工平移的标注，结果单列。并行提取可给各组的 `scale_run` 添加 `--workers N --shard i`，所有分片完成后再评估。
