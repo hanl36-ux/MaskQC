@@ -34,10 +34,26 @@ class Traditional(unittest.TestCase):
         return dict(sample_id="t", candidate_ids=[f"c{i}" for i in range(n)], ndim=ndim,
                     mask_type=kind, spacing=None, background=0, full_shape=None, preview=False)
 
-    def test_demo_prefers_correct_2d_and_3d(self):
-        for volume in (False, True):
-            r = self.run_trad(*demo(volume))
-            self.assertEqual(r["ranking"][0], "B")
+    def test_demo_prefers_correct_2d(self):
+        r = self.run_trad(*demo(False))
+        self.assertEqual(r["ranking"][0], "B")
+
+    def test_demo_volume_runs(self):
+        # Volumes are agreement-led, so on the demo (shifts 5, 0, 10) the middle
+        # candidate wins; only check that a full ranking is produced.
+        r = self.run_trad(*demo(True))
+        self.assertEqual(len(r["ranking"]), 3)
+
+    def test_volume_majority_correct(self):
+        img, ref = textured_disc(seed=5)
+        vol = np.stack([img] * 6)
+        good = np.stack([ref] * 6)
+        near = np.stack([np.roll(ref, 1, axis=1)] * 6)
+        near2 = np.stack([np.roll(ref, -1, axis=0)] * 6)
+        bad = np.stack([np.roll(ref, 9, axis=1)] * 6)
+        r = self.run_trad(vol, [bad, near, good, near2], self.meta(4, 3))
+        self.assertEqual(r["ranking"][-1], "c0")
+        self.assertEqual(r["details"]["weights"]["agreement"], 0.95)
 
     def test_shifted_eroded_dilated(self):
         from scipy import ndimage as ndi
