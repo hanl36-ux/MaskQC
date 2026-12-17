@@ -1,0 +1,6 @@
+# Install from the repository root under Python 3.11. All inference is local.
+-r ../../requirements.txt
+scipy>=1.10
+torch>=2.6,<3
+transformers>=4.50,<5
+safetensors>=0.5
