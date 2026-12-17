@@ -105,7 +105,8 @@ class Batch(unittest.TestCase):
                                   "--csv", str(out_csv), "--report", str(out_html)],
                                  cwd=ROOT, capture_output=True, text=True, timeout=600)
             self.assertIn(run.returncode, (0, 1), run.stderr)
-            rows = list(csv.DictReader(open(out_csv, encoding="utf-8")))
+            with open(out_csv, encoding="utf-8") as handle:
+                rows = list(csv.DictReader(handle))
             self.assertEqual(len(rows), 2 * 3 * len(masks))
             self.assertEqual({r["sample_id"] for r in rows}, {"s1", "s2"})
             text = out_html.read_text(encoding="utf-8")
