@@ -243,3 +243,10 @@ of them as successes and requiring the strict winner otherwise gave 71.70%
 for shared and 64.74% for random. This rule cannot establish equivalence of
 downstream measurements. The shared scorer and diagnostics remain separate
 from the default pipeline. No new 3D benchmark was run for these variants.
+
+### Three-way deep evidence study
+
+See [DEEP_STUDY.md](DEEP_STUDY.md) for the separate SEM experiment with
+proofreads removed before inference, held-batch evaluation, external
+tests, negative controls and reproduction commands. This experiment
+includes supervised research variants and leaves the default API unchanged.
