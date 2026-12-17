@@ -56,7 +56,9 @@ python main.py                                # built-in synthetic 2D example
 python main.py --volume                       # built-in synthetic 3D example
 ```
 
-Score your own data. Put each sample's image in `image/` and its candidate masks in `segmentations/` (the official challenge layout), then:
+**Desktop app.** Run `python app.py`; on Windows you can double-click `MaskQC.cmd` instead. You can either choose a dataset folder, or choose one image and its candidate masks (TIFF, PNG or NPY). Then press **Run MaskQC**. The app lists the recommendation for every sample, with confidence and review reasons, saves `results.csv` and opens the HTML report.
+
+**Command line.** Put each sample's image in `image/` and its candidate masks in `segmentations/` (the official challenge layout), then:
 
 ```sh
 python main.py --root PATH_TO_DATA --list
@@ -191,6 +193,7 @@ Details and reproduction scripts: `methods/learned/TRAINING.md`, `methods/tradit
 ## Repository layout
 
 ```
+app.py, MaskQC.cmd                         desktop app (choose data, run, open the report)
 main.py, pipeline.py, loader.py, report.py   command line, method runner, data loader, HTML report
 methods/learned/       learned quality model: training, inference, domain check, GUIs
 methods/traditional/   hand-crafted image features and weight-selection experiments
