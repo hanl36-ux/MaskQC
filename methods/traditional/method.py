@@ -23,9 +23,11 @@ Within one image each feature is turned into a rank score in [0, 1] (best
 candidate 1, worst 0, ties shared) and the rank scores are combined with fixed
 weights (WEIGHTS below), selected on a development split only.
 
-3D volumes are scored on up to MAX_SLICES evenly spaced Z slices that contain
-foreground, plus a 3D continuity feature (mean IoU between neighbouring
-slices). Spacing is not used: features are in voxel units.
+3D volumes: image features are measured on up to MAX_SLICES evenly spaced Z
+slices that contain foreground, plus a 3D continuity feature (mean IoU between
+neighbouring slices); all are reported in details. The 3D score uses
+WEIGHTS_3D (agreement-led), because on annotated cryoET volumes the image
+features did not beat a random pick. Spacing is not used: voxel units.
 
 Heatmaps: for each candidate, the fraction of other candidates that disagree
 with it at each pixel, lightly smoothed. Higher means more suspicious.
@@ -43,7 +45,13 @@ import numpy as np
 WEIGHTS = {"boundary": 0.08, "contrast": 0.09, "texture": 0.65, "agreement": 0.06,
            "fragmentation": 0.12}
 SMALL_PIECE = 200             # components smaller than this many pixels count as fragments
-WEIGHTS_3D_CONTINUITY = 0.15  # added for volumes, then all weights renormalised
+# Volumes use different weights. On the 5 annotated cryoET volumes (8 candidates
+# each) the image features did not beat a random pick, while agreement alone came
+# within 0.007 Dice of the best candidate on average. Agreement carries the score;
+# the boundary feature only breaks ties (e.g. two candidates, where agreement is
+# equal by construction). This was observed on those 5 volumes, with no separate
+# held-out set; see experiments/RESULTS_traditional.md.
+WEIGHTS_3D = {"agreement": 0.95, "boundary": 0.05}
 SIGMAS = (1.0, 2.0, 4.0)      # gradient scales in pixels
 LOCAL_NORM_SIGMA = 15.0       # window for local gradient normalisation
 ZONE_RADIUS = 8               # widening of the disputed zone
@@ -247,7 +255,7 @@ def evaluate(image, masks, metadata):
                 warnings.simplefilter("ignore", RuntimeWarning)
                 feats = {k: np.nanmean(np.stack([p[k] for p in per]), 0) for k in per[0]}
         feats["continuity"] = _continuity(masks, kind, classes, z)
-        weights = dict(WEIGHTS, continuity=WEIGHTS_3D_CONTINUITY)
+        weights = dict(WEIGHTS_3D)
         details["slices"] = [int(k) for k in pick]
         details["voxel_units"] = "features use voxel units; spacing ignored"
 
@@ -258,22 +266,25 @@ def evaluate(image, masks, metadata):
             warnings.simplefilter("ignore", RuntimeWarning)
             feats["texture"] = np.nanmean(np.stack([feats[k] for k in tex_keys]), 0)
 
+    # Every feature is reported in details; only those in `weights` enter the score.
+    reported = list(WEIGHTS) + (["continuity"] if "continuity" in feats else [])
+    parts = {}
+    for k in reported:
+        if k == "texture" and n > 1:
+            parts[k] = np.mean([_rank_scores(feats[t]) for t in tex_keys], 0)  # multi-scale
+        else:
+            parts[k] = _rank_scores(feats[k]) if n > 1 else _squash(feats[k], k)
     total = sum(weights.values())
     score = np.zeros(n)
-    parts = {}
     for k, w in weights.items():
-        if k == "texture" and n > 1:
-            r = np.mean([_rank_scores(feats[t]) for t in tex_keys], 0)  # multi-scale
-        else:
-            r = _rank_scores(feats[k]) if n > 1 else _squash(feats[k], k)
-        parts[k] = r
-        score += (w / total) * r
+        score += (w / total) * parts[k]
     score = np.clip(np.nan_to_num(score, nan=0.0), 0.0, 1.0)
+    details["weights"] = dict(weights)
 
     ids = metadata.get("candidate_ids") or list(range(n))
     details["raw_features"] = {str(ids[i]): {k: (None if not np.isfinite(feats[k][i]) else float(feats[k][i]))
-                                             for k in weights} for i in range(n)}
-    details["feature_scores"] = {str(ids[i]): {k: float(parts[k][i]) for k in weights} for i in range(n)}
+                                             for k in reported} for i in range(n)}
+    details["feature_scores"] = {str(ids[i]): {k: float(parts[k][i]) for k in reported} for i in range(n)}
 
     heat = _heatmaps(masks, kind, ndi)
     return dict(method="traditional", available=True, scores=[float(s) for s in score],
