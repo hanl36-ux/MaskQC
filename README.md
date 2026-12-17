@@ -24,12 +24,17 @@ Three independent methods score every candidate. All three use the same interfac
 | **traditional** (`methods/traditional`) | Hand-crafted image evidence measured only in the "disputed zone" where candidates differ: boundary gradient strength, inside/outside contrast, texture difference, fragmentation, and agreement with the other candidates. Weights were chosen on a development split. In 3D, agreement leads. | scipy |
 | **dinov2** (`methods/dinov2`) | Frozen DINOv2 ViT-S/14 patch features. Measures whether a mask's boundaries and regions follow the image's visual features (edge alignment, foreground/background separation, coherence, graph cut and more). | transformers, DINOv2 weights (downloaded with a pinned SHA-256) |
 
-**Combined recommendation** (`pipeline.combine`). Scores from different methods are on different scales, so they are never averaged. Instead a fixed priority decides: **learned → traditional → dinov2**. The first method that scored the sample with its own model (not a fallback) gives the ranking. A sample is flagged for review when:
+**Combined recommendation** (`pipeline.combine`). Each method is used where it is strongest. We tested fusing the three methods, and on held-out data every fused rule was worse than the learned method alone (see [Combining the methods](#combining-the-methods)). So a fixed priority decides: **learned → traditional → dinov2**. The first method that scored the sample with its own model (not a fallback) gives the ranking:
+
+- On image types the learned models were trained on (SEM, cryo-ET, placenta CT), the learned method recommends.
+- On other image types (for example fluorescence GUV images), the learned method falls back and the training-free methods take over.
+- The report always shows all three rankings side by side.
+
+The learned method also reports a **ranking confidence** (high, medium or low): how clearly its first choice beats its second. This is a margin between the top two, not an estimate of mask quality. A sample is flagged for review when:
 
 - the recommending method had to use a fallback, or
-- most of the other methods put a different candidate first.
-
-The learned method also reports a **ranking confidence**: how clearly its first choice beats its second. This is a margin between the top two, not an estimate of mask quality.
+- its ranking confidence is low, or
+- the recommending method has no calibrated confidence and most of the other methods put a different candidate first.
 
 ## Quick start
 
@@ -116,7 +121,36 @@ Ranking confidence of the delivered model on the same 44 images (thresholds are 
 | medium | 14 | 64% | 0.0216 |
 | low | 15 | 53% | 0.0021 |
 
+In practice: the low-confidence third of the images is flagged for review. On the other two thirds, the recommended mask was the true best 79% of the time (23/29); on the flagged third, 53% (8/15).
+
 Many SEM candidates are almost identical: on 59% of test images the best two candidates differ by less than 0.005 Dice. Low-confidence picks are therefore usually cheap mistakes.
+
+### Combining the methods
+
+Can the three methods together beat the best one? We wrote down the protocol and the decision rule before computing any fused score. The test data was SEM batches 04–07 (94 images, machine candidates only); all three inputs are clean there:
+
+- learned: the version trained on batches 01–03;
+- traditional: weights chosen on batches 01–03;
+- dinov2: the training-free scorer.
+
+For fusion, each method's scores were z-scored within each image.
+
+| Rule | Top-1 | Spearman | Regret |
+|---|---|---|---|
+| **learned alone** | **64.9%** | **0.739** | **0.0048** |
+| weighted mean, weights by leave-one-batch-out (chosen weights: learned 0.9, dinov2 0.1, traditional 0) | 63.8% | 0.734 | 0.0048 |
+| rank mean (Borda vote) | 49.3% | 0.502 | 0.0081 |
+| equal-weight mean | 47.9% | 0.484 | 0.0124 |
+| use the pick of traditional and dinov2 when they agree, else learned | 57.4% | – | 0.0076 |
+| dinov2 alone | 42.6% | 0.309 | 0.0126 |
+| traditional alone | 31.9% | 0.085 | 0.0278 |
+
+No fused rule passed the pre-registered criterion, so the learned method stays the recommender on SEM. The disagreement of the other two methods also does not signal errors here. On the 31 images where both disagreed with the learned pick, that pick was right 71% of the time, above its 65% overall. This is why the review flag uses the learned confidence instead.
+
+The training-free methods are weak on SEM machine candidates, whose differences are subtle (typically a few boundary pixels). They remain useful in two ways:
+
+- They score image types the learned models have never seen.
+- traditional reaches 59.6% (random 25%) when a human-proofread mask is among the candidates.
 
 ### SEM with the human-proofread mask among the candidates
 
