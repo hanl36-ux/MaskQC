@@ -15,6 +15,9 @@ It is an internal tool of the Learned module. Other methods must not import it (
 | local_errors.py | Local mix: separate errors on separate connected components (`components`, `apply_local`). |
 | mask_io.py | Readers for TIFF, PNG, BMP, NPY, NPZ, Cellpose `_seg.npy`, NIfTI, NRRD, HDF5 and MAT. |
 | mask_picker.py, Run.cmd | Tk graphical interface. Run.cmd is a Windows launcher. |
+| dataset.py, train.py, train_gui.py, TrainRun.cmd, method.py | Quality model training and inference. See [TRAINING.md](TRAINING.md). |
+| predict_gui.py, PredictRun.cmd | Score and rank candidate masks with a trained model; batch CSV export. |
+| RunTests.cmd | Windows launcher for tests/test_learned*.py. |
 
 ## Installation
 
@@ -122,7 +125,7 @@ All operations treat Z like Y and X: erosion uses a 3x3x3 neighbourhood, dilatio
 
 - Perturb only references whose quality you trust. Scores are similarity to the supplied reference, not to the truth.
 - Split references by source specimen into training, validation and test sets before generating perturbations, and keep every variant of a reference in the same split.
-- Keep official competition files out of training. Do not use key.csv, sample_groundtruth or file names as quality signals.
+- Official ground truth may be used for training on a declared training split only; report results only on held-out data. Never use key.csv, ground truth, file names or candidate IDs as inputs or quality signals at inference.
 - scores.csv records the seed and every applied step. Note the remaining settings (strength range, target mode, operations, local mix) and package versions yourself so that a set can be regenerated.
 - Inspect the distribution of `macro_dice` and `in_target` before sampling; skipped or missed slots make the set smaller than requested.
 
@@ -137,3 +140,11 @@ test_learned_perturbation.py checks reproducibility, label preservation, Dice an
 ## Reproducibility check
 
 A 512 by 512 GUV reference with 17 IDs was tested using seed 42, four variants, strengths 1 to 12, balanced targets, all five operations and local mix. Macro Dice values were 0.918, 0.892, 0.846 and 0.851. Two of four met their targets. Each changed five objects, leaving twelve intact. The unchanged IDs alone contribute 12/17 to the mean, so the lowest target is unreachable in this example. Repeating the run reproduced the score table. These measurements describe controlled perturbations. Any improvement in model ranking accuracy requires independent validation. The GUV reference is not part of this repository, so this run cannot be repeated from the repository alone.
+
+## Adaptive strength and within-object errors
+
+Select Adaptive strength to interpret both strength fields as percentages (1 to 50). For a fixed 12 percent, enter 12 in both fields. The grid distance to background estimates the object radius. Surface edits use the largest interior depth near the chosen point. Values round to at least one pixel or voxel. Thickness is approximate and uses grid units. For adaptive whole-object erosion, a local radius cap and ridge protection help retain thin structures. A one-pixel target may yield no erosion.
+
+Select Within-object mix to edit disjoint sites on one connected component. This takes precedence over Local mix. Object removal makes a local notch. The optional hole operation leaves a foreground rim. The cut operation can exceed the requested strength to span a thin branch and requires an increase in connected components at the time of the cut. Each candidate needs two successful edits. Small objects may lack suitable sites. Use Any score for a first preview.
+
+Adaptive whole-mask mode samples one operation, scales it separately per component and disables global pairing. The CSV local_changes field records the effective radii and affected pixels. Within-object entries include the center in YX or ZYX order. These edits approximate segmentation failures. Their realism requires evaluation on external data.

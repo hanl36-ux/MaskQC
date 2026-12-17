@@ -43,22 +43,47 @@ def compare(a, b, score, path):
 
 
 def create(mask, source, dest, count=10, low=1, high=12, seed=None,
-           mode=0, mix=True, ops=OPS, max_drop=3, progress=None, local=False):
+           mode=0, mix=True, ops=OPS, max_drop=3, progress=None, local=False, adaptive=False, intra=False, holes=True, cuts=True):
     check(mask)
     if not mask.any():
         raise ValueError("No foreground. Select a different label map.")
-    if not 1 <= low <= high or count < 1 or not ops or max_drop < 1:
+    if not 1 <= low <= high or count < 1 or max_drop < 1 or (not ops and not (intra and holes and cuts)):
         raise ValueError("Check the count, strength range and selected operations.")
     seed = secrets.randbits(32) if seed is None else seed
     rng = np.random.default_rng(seed)
-    if local:
+    spatial = local or intra or adaptive
+    if spatial:
         if __package__:
             from .local_errors import components, apply_local
+            from .adaptive import within_object
         else:
             from local_errors import components, apply_local
+            from adaptive import within_object
+        if adaptive and high > 50:
+            raise ValueError("Adaptive strength must be between 1 and 50 percent.")
         items = components(mask)
-        if len(items) < 2 or len(set(ops)) < 2:
-            raise ValueError("Local mix requires at least two components and two operations. Disable it for whole-mask mode.")
+        if intra:
+            enabled = list(ops)
+            if holes:
+                enabled.append("hole")
+            if cuts:
+                enabled.append("cut")
+            if len(set(enabled)) < 2:
+                raise ValueError("Choose two or more operations for within-object edits.")
+        elif local and (len(items) < 2 or len(set(ops)) < 2):
+            raise ValueError("Local mix requires two components and operations. Try Within-object mix.")
+        def spatial_trial(trial_seed):
+            if intra:
+                return within_object(mask,items,enabled,low,high,trial_seed,adaptive)
+            if adaptive and not local:
+                trial_rng = np.random.default_rng(trial_seed)
+                op = str(trial_rng.choice(ops))
+                if op == "drop":
+                    amount = int(trial_rng.integers(1,max_drop+1))
+                    candidate = perturb(mask,op,amount,trial_seed)
+                    return candidate,[dict(op=op,radius=amount,seed=trial_seed)]
+                return apply_local(mask,items,[op],low,high,trial_seed,True,True)
+            return apply_local(mask,items,ops,low,high,trial_seed,adaptive)
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=False)
     (dest/"diff").mkdir()
@@ -75,10 +100,10 @@ def create(mask, source, dest, count=10, low=1, high=12, seed=None,
             for attempt in range(12):
                 if progress:
                     progress(i+1,count,attempt+1)
-                if local:
+                if spatial:
                     sub = int(rng.integers(2**32))
-                    b, records = apply_local(mask,items,ops,low,high,sub)
-                    if len(records) < 2:
+                    b, records = spatial_trial(sub)
+                    if len(records) < (2 if local or intra else 1):
                         continue
                     steps = [[r["op"],r["radius"],r["seed"]] for r in records]
                 else:
@@ -106,20 +131,22 @@ def create(mask, source, dest, count=10, low=1, high=12, seed=None,
             if best is None:
                 continue
             error,steps,score,details,digest,records,sub = best
-            if error and local:
-                b, records = apply_local(mask,items,ops,low,high,sub)
+            if error and spatial:
+                b, records = spatial_trial(sub)
             elif error:
                 b = mask
                 for op,radius,sub in steps:
                     b = perturb(b,op,radius,sub)
             seen.add(digest)
             stem = f"{i+1:03d}_" + "_".join(f"{op}{r}" for op,r,_ in steps)
+            if spatial:
+                stem = f"{i+1:03d}_" + ("within" if intra else "local" if local else "adaptive")
             name = stem+".tif"
             tifffile.imwrite(dest/"masks"/name,b,photometric="minisblack",
                              metadata={"axes":"ZYX" if b.ndim==3 else "YX"})
             z = compare(mask,b,score,dest/"diff"/(stem+".png"))
             writer.writerow([source,name,seed,json.dumps(steps),str(band or ""),not error,score,
-                             json.dumps(details),np.count_nonzero(mask!=b),z,json.dumps(records),sub if local else ""])
+                             json.dumps(details),np.count_nonzero(mask!=b),z,json.dumps(records),sub if spatial else ""])
             f.flush()
             saved += 1
             hits += int(not error)
