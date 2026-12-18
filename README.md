@@ -15,6 +15,7 @@ You give MaskQC one microscopy image (2D, or a 3D volume) and several candidate 
 - [Repository layout](#repository-layout)
 - [Attribution and disclosure](#attribution-and-disclosure)
 - [Team](#team)
+- [License](#license)
 
 ## How it works
 
@@ -250,3 +251,7 @@ The DINOv2 validation data and literature are listed in `references/`.
 
 The challenge data is provided by the organisers. Our working copy:
 [Google Drive](https://drive.google.com/drive/folders/1_EDtu3yasWwjPR0uQ1qsXVBz38nDs83L?usp=drive_link)
+
+## License
+
+Code: [MIT License](LICENSE). Released model weights: same terms. They were fine-tuned from torchvision ResNet18 ImageNet weights (BSD-3-Clause). The DINOv2 method downloads `facebook/dinov2-small` under its own Apache-2.0 license. The datasets keep their own licenses (see Attribution and disclosure).
