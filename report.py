@@ -128,6 +128,8 @@ def card(image, masks, metadata, results, recommendation):
             + (f'<p class="note">{hidden} more candidates are listed in the table only.</p>' if hidden > 0 else "")
             + f'<p>{summary}</p>'
             + (f'<ul class="reasons">{reasons}</ul>' if reasons else "")
+            + "".join(f'<p class="note">Note: {e(x)} (for information; not a review reason under '
+                      f'the flag rule).</p>' for x in rec.get("notes", []))
             + f'<table><tr><th>Candidate</th>{"".join(f"<th>{e(n)}</th>" for n in methods)}</tr>{"".join(rows)}</table>'
             + (f'<p class="note">{"; ".join(status)}</p>' if status else "") + "</section>")
 
@@ -153,7 +155,7 @@ td,th{{padding:3px 10px;border-bottom:1px solid #eaeef2;text-align:left}} tr.top
 .rank{{color:#656d76;font-size:12px}} .na{{color:#8c959f}} .flag{{color:#9a6700;font-size:13px}} .ok{{color:#1a7f37;font-size:13px}}
 .note{{color:#656d76;font-size:12px}} .reasons{{margin:4px 0;color:#9a6700}}
 </style></head><body><h1>{html.escape(title)}</h1>
-<p class="note">Generated {datetime.now():%Y-%m-%d %H:%M}. {n} samples, {flagged} with a review flag. Scores are
+<p class="note">Generated {datetime.now():%Y-%m-%d %H:%M}. {n} sample{"s" if n != 1 else ""}, {flagged} with a review flag. Scores are
 method-specific and compared within one sample only. The recommendation follows a fixed rule (pipeline.combine):
 the first available method in priority order that scored the sample with its own model; no averaging across methods.</p>
 <div class="card">{overview}</div>

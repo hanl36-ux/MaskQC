@@ -1,40 +1,40 @@
-# 实验一｜仅凭 Mask 能否选出最佳分割？
+# Experiment 1 | Can the masks alone pick the best segmentation?
 
-[主程序与安装](README.md) · [实现](scale.py) · [重叠度对照](mask_control.py) · [数据来源](../../references/DINOv2.md)
+[Main program and installation](README.md) · [Implementation](scale.py) · [Overlap control](mask_control.py) · [Data sources](../../references/DINOv2.md)
 
-**结论。** 缺少原图时可以用候选之间的一致性辅助筛查。官方 7 个三维体积上，DINOv2 与直接计算候选重叠度的首选全部相同。尚未观察到深层共识在这组数据上的额外收益。
+**Conclusion.** Without the raw image, agreement between candidates can help screening. On the 7 official 3D volumes, DINOv2 and directly computed candidate overlap make the same first choice every time. We have not yet seen an extra benefit of deep consensus on this data.
 
-## 运行与输出
+## Running and output
 
 ```bash
 python -m methods.dinov2 a.tif b.tif c.tif > mask.json
 python -m methods.dinov2 --depth 16 a.tif b.tif c.tif > ct-mask.json
 ```
 
-输入已配准、同尺寸的非负整数 TIFF，排除 GT。程序不读取原图。`candidates` 保存输入顺序，`scores.mask` 越高表示越接近其他候选。`leaders` 返回所有最高分的从零开始的索引。只有两个候选时两者相似度对称，必然并列。
+Input registered, same-size, non-negative integer TIFFs, excluding GT. The program does not read the raw image. `candidates` keeps the input order, and a higher `scores.mask` means closer to the other candidates. `leaders` returns the zero-based indices of all top-scoring candidates. With only two candidates the similarity is symmetric, so they always tie.
 
-## 评分过程
+## Scoring
 
-1. 二维把前景指示图乘 0.6，加上 5×5 邻域中的标签变化指示图乘 0.4。保留内部边界，非零标签重新编号不影响结果。最长边为 36 个 token。
-2. 三维把非零标签合并，计算各层组的前景占比。CryoET 每组 8 层，CT 每组 16 层，最长边为 20 个 token。按组内实际层数加权。
-3. 在 DINOv2 第 1、6、12 层分别比较对应位置的特征余弦相似度，先对空间位置、再对其他候选取平均。三个层次各自在候选间标准化，最后等权平均。
-4. 事后对照直接计算候选与其余 Mask 的平均 Dice，二维按双方出现的前景类别取平均。排序阶段两种方法都不访问 GT。
+1. In 2D, the foreground indicator map times 0.6 is added to the label-change indicator map in a 5×5 neighbourhood times 0.4. Internal boundaries are kept, and renumbering non-zero labels does not change the result. The longest side is 36 tokens.
+2. In 3D, non-zero labels are merged and the foreground fraction of each group of slices is computed: 8 slices per group for CryoET, 16 for CT, with a longest side of 20 tokens. Groups are weighted by their actual number of slices.
+3. At DINOv2 layers 1, 6 and 12, the cosine similarity of features at corresponding positions is computed and averaged first over spatial positions, then over the other candidates. Each of the three layers is standardised across candidates, then they are averaged with equal weight.
+4. The post-hoc control directly computes each candidate's mean Dice with the remaining masks; in 2D it averages over the foreground classes present in both. Neither method accesses GT during ranking.
 
-## 结果
+## Results
 
-每格为严格命中数与所选平均 GT Dice。并列按均分计。
+Each cell gives strict hits and the mean GT Dice of the selected candidate. Ties share credit.
 
-| 数据 | 样本数 | Mask-only | 重叠度对照 |
+| Data | Samples | Mask-only | Overlap control |
 |---|---:|---:|---:|
-| 官方 SEM | 169 | 76 / 0.9492 | 93 / 0.9512 |
-| 官方 CryoET | 5 | 2 / 0.8789 | 2 / 0.8789 |
-| 官方胎盘 CT | 2 | 0 / 0.8906 | 0 / 0.8906 |
-| 外部脾脏 CT | 10 | 4 / 0.5872 | 6 / 0.6132 |
-| 外部膜 CryoET | 1 | 0 / 0.0609 | 0.5 / 0.0693 |
-| 外部 UroCell | 48 张 | 25 / 0.8461 | 21 / 0.8435 |
+| Official SEM | 169 | 76 / 0.9492 | 93 / 0.9512 |
+| Official CryoET | 5 | 2 / 0.8789 | 2 / 0.8789 |
+| Official placenta CT | 2 | 0 / 0.8906 | 0 / 0.8906 |
+| External spleen CT | 10 | 4 / 0.5872 | 6 / 0.6132 |
+| External membrane CryoET | 1 | 0 / 0.0609 | 0.5 / 0.0693 |
+| External UroCell | 48 slices | 25 / 0.8461 | 21 / 0.8435 |
 
-## 如何解读
+## How to read this
 
-WL011 的 035 与 073、WL019 的 017 与 030 分别具有完全相同的二值前景。实验保留官方槽位，重复候选会增加相同意见的权重。如果多个模型共同漏掉同一区域，共识仍可能很高。遇到这种情况应查看原图或独立预测，不能把共识分数解释为正确概率。
+In WL011, candidates 035 and 073, and in WL019, candidates 017 and 030, have identical binary foregrounds. The experiment keeps the official slots, so duplicated candidates add weight to the same opinion. If several models miss the same region, consensus can still be high. In such cases look at the raw image or an independent prediction; a consensus score must not be read as a probability of being correct.
 
-批量复现按主文档附录执行，比较各组 `*-summary.csv` 的 mask 行与 `*-overlap.csv` 的逐例结果。
+For batch reproduction follow the main appendix and compare the mask rows of each group's `*-summary.csv` with the per-case results in `*-overlap.csv`.

@@ -1,51 +1,51 @@
-# 实验二｜提高分块分辨率能否识别局部错误？
+# Experiment 2 | Can higher-resolution tiles detect local errors?
 
-[主程序与安装](README.md) · [分块实现](scale.py) · [错位实验](scale_shift.py) · [数据来源](../../references/DINOv2.md)
+[Main program and installation](README.md) · [Tiling implementation](scale.py) · [Shift experiment](scale_shift.py) · [Data sources](../../references/DINOv2.md)
 
-**结论。** 分块对一个受控错位案例有效，但整体排名没有稳定改善。可以把它作为排查边界异常的补充证据。
+**Conclusion.** Tiling worked on one controlled misregistration case, but did not improve the overall ranking consistently. It can serve as supplementary evidence when checking boundary anomalies.
 
-## 运行与输出
+## Running and output
 
 ```bash
 python -m methods.dinov2 --raw image.tif a.tif b.tif c.tif > scores.json
 python -m methods.dinov2 --raw ct.tif --depth 16 a.tif b.tif c.tif > ct.json
 ```
 
-比较同一组候选的 `scores.global` 和 `scores.tiles` 各自的排序。两者分值尺度不同。`features.tiles` 给出聚合后的八维证据。二维 `global_risk_grids` 属于整图入口，当前没有导出逐块热力图。
+Compare the rankings given by `scores.global` and `scores.tiles` for the same candidates. The two use different score scales. `features.tiles` gives the aggregated eight-feature evidence. The 2D `global_risk_grids` belongs to the whole-image entry; per-tile heatmaps are not exported at present.
 
-## 分块设计
+## Tile design
 
-| 输入 | 整图网格 | 分块方式 | 合计网格 |
+| Input | Whole-image grid | Tiling | Total grid |
 |---|---|---|---|
-| SEM | 40×60 | 2×3 块，各 28×28 | 56×84 |
-| UroCell | 60×60 | 2×2 块，各 40×40 | 80×80 |
-| 3D 连续层组 | 长边 20 | 2×2 块，各长边 20 | 长边约 40 |
+| SEM | 40×60 | 2×3 tiles, each 28×28 | 56×84 |
+| UroCell | 60×60 | 2×2 tiles, each 40×40 | 80×80 |
+| 3D slice groups | Longest side 20 | 2×2 tiles, each with longest side 20 | Longest side about 40 |
 
-网格单位为 token。每块独立编码，边界不重叠，最后一行和一列也纳入。二维按块内出现的前景类别求均值，再按有效像素面积加权。体积还乘以该组实际层数。常量图像或缺少前景背景对比的区域不计入该候选权重。
+Grid units are tokens. Each tile is encoded independently, tiles do not overlap, and the last row and column are included. In 2D the foreground classes present in a tile are averaged, then weighted by effective pixel area. Volumes are also weighted by the group's actual number of slices. Constant images and regions without foreground/background contrast do not count towards a candidate's weight.
 
-`support.tiles` 记录三维有效占比。CryoET042 的最低占比为 49%，部分候选只有约一半体积支持分块对比。分块同时改变上下文、类别组成和采样密度，无法单独归因于分辨率。UroCell 的插值也不会产生新的物理细节。
+`support.tiles` records the effective fraction in 3D. The lowest fraction, 49%, occurs on CryoET042, so for some candidates only about half the volume supports the tile comparison. Tiling changes context, class composition and sampling density at the same time, so the effect cannot be attributed to resolution alone. Interpolation on UroCell does not create new physical detail either.
 
-## 结果
+## Results
 
-每格为严格命中数与所选平均 GT Dice。
+Each cell gives strict hits and the mean GT Dice of the selected candidate.
 
-| 数据 | 样本数 | 整图 | 分块 |
+| Data | Samples | Whole image | Tiles |
 |---|---:|---:|---:|
-| 官方 SEM | 169 | 65 / 0.9630 | 59 / 0.9581 |
-| 官方 CryoET | 5 | 0 / 0.8648 | 0 / 0.8668 |
-| 官方胎盘 CT | 2 | 1 / 0.8314 | 1 / 0.8314 |
-| 外部脾脏 CT | 10 | 4 / 0.6377 | 4 / 0.5674 |
-| 外部膜 CryoET | 1 | 1 / 0.0778 | 0 / 0.0609 |
-| 外部 UroCell | 48 张 | 32 / 0.8468 | 29 / 0.8421 |
+| Official SEM | 169 | 65 / 0.9630 | 59 / 0.9581 |
+| Official CryoET | 5 | 0 / 0.8648 | 0 / 0.8668 |
+| Official placenta CT | 2 | 1 / 0.8314 | 1 / 0.8314 |
+| External spleen CT | 10 | 4 / 0.6377 | 4 / 0.5674 |
+| External membrane CryoET | 1 | 1 / 0.0778 | 0 / 0.0609 |
+| External UroCell | 48 slices | 32 / 0.8468 | 29 / 0.8421 |
 
-## 单独的错位诊断
+## Separate misregistration diagnosis
 
-在同一个外部膜体积上，将 GT 沿 X 轴平移，越界部分补零，不提供原位答案。
+On the same external membrane volume, GT is shifted along the X axis with zero padding beyond the edge; the unshifted answer is not provided.
 
-| 偏移量 | GT Dice | 首选该候选的方法 |
+| Shift | GT Dice | Methods that pick this candidate first |
 |---:|---:|---|
-| 1 个体素 | 0.7794 | 分块 |
-| 4 个体素 | 0.4053 | 整图、Mask-only、重叠度对照 |
-| 9 个体素 | 0.1288 | 无 |
+| 1 voxel | 0.7794 | Tiles |
+| 4 voxels | 0.4053 | Whole image, Mask-only, overlap control |
+| 9 voxels | 0.1288 | None |
 
-分块选中了偏移最小的候选。这三份人工候选只用于诊断位置敏感性，不计入独立外测。按主文档附录运行 `scale_shift`，查看 `shift-detail.csv` 和 `shift-summary.csv`。
+Tiling picked the least-shifted candidate. These three artificial candidates are used only to diagnose position sensitivity and do not count as an independent external test. Run `scale_shift` as described in the main appendix and look at `shift-detail.csv` and `shift-summary.csv`.

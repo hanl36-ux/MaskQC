@@ -1,46 +1,46 @@
-# 实验三｜联合排序能否超过单一方法？
+# Experiment 3 | Can a combined ranking beat a single method?
 
-[主程序与安装](README.md) · [融合函数](scale.py) · [离线评估](scale_report.py) · [数据来源](../../references/DINOv2.md)
+[Main program and installation](README.md) · [Fusion function](scale.py) · [Offline evaluation](scale_report.py) · [Data sources](../../references/DINOv2.md)
 
-**结论。** 三种等权组合的收益依赖数据集。官方 SEM 上，已有监督树模型单独使用时表现最好。保留融合结果作为实验对照，不改默认管道。
+**Conclusion.** The benefit of the three equal-weight combinations depends on the dataset. On the official SEM data, the existing supervised tree model works best on its own. The fusion results are kept as an experimental control and the default pipeline is unchanged.
 
-## 三种组合
+## Three combinations
 
-| 输出字段 | 输入 | 使用范围 |
+| Output field | Inputs | Scope |
 |---|---|---|
-| fusion | 整图 + 分块 | 统一入口的二维与三维数据 |
-| forest_plus_tiles | 完整 SEM 树模型 + 分块 | SEM 和 UroCell 离线评估 |
-| forest_plus_mask | 完整 SEM 树模型 + Mask-only | SEM 和 UroCell 离线评估 |
+| fusion | Whole image + tiles | 2D and 3D data through the unified entry |
+| forest_plus_tiles | Full SEM tree model + tiles | Offline evaluation on SEM and UroCell |
+| forest_plus_mask | Full SEM tree model + Mask-only | Offline evaluation on SEM and UroCell |
 
-每个分支先在同一图像的候选间减均值、除以标准差，分母下限为 1e-7。两个标准化分数取算术平均，再按降序排列。若某分支给所有候选相同分数，它贡献零。两分支若共同偏好一个漏分候选，平均后仍可能选错。
+Each branch first subtracts the mean and divides by the standard deviation across the candidates of one image, with a lower bound of 1e-7 on the denominator. The two standardised scores are averaged arithmetically and sorted in descending order. A branch that gives all candidates the same score contributes zero. If both branches prefer the same under-segmented candidate, the average can still choose wrongly.
 
 ```bash
 python -m methods.dinov2 --raw image.tif a.tif b.tif c.tif > scores.json
 ```
 
-在 `scores.fusion` 中按 `candidates` 顺序查分。监督组合按主文档附录调用 `scale_report`，读取 `sem-summary.csv` 或 `uro-summary.csv`。SEM 使用原来逐批留出的分数，UroCell 使用在 SEM 上冻结的树模型。两者均未重新训练融合权重。融合分数不沿用原模型的 0.12 复核阈值或置信校准。
+Read the scores in `scores.fusion` in the order of `candidates`. For the supervised combinations, call `scale_report` as described in the main appendix and read `sem-summary.csv` or `uro-summary.csv`. SEM uses the original leave-batch-out scores; UroCell uses the tree model frozen on SEM. Neither retrains fusion weights. Fusion scores do not inherit the original model's 0.12 review threshold or its confidence calibration.
 
-## 整图与分块融合
+## Whole image and tile fusion
 
-表中为严格 Top-1 命中数，最后一列为融合所选的平均 GT Dice。
+The table gives strict top-1 hits; the last column is the mean GT Dice of the fusion's choice.
 
-| 数据 | 整图 | 分块 | 融合 | 平均 Dice |
+| Data | Whole image | Tiles | Fusion | Mean Dice |
 |---|---:|---:|---:|---:|
-| 官方 SEM | 65/169 | 59/169 | 68/169 | 0.9621 |
-| 官方 CryoET | 0/5 | 0/5 | 0/5 | 0.8648 |
-| 官方胎盘 CT | 1/2 | 1/2 | 1/2 | 0.8314 |
-| 外部脾脏 CT | 4/10 | 4/10 | 2/10 | 0.5698 |
-| 外部膜 CryoET | 1/1 | 0/1 | 1/1 | 0.0778 |
-| 外部 UroCell | 32/48 | 29/48 | 33/48 | 0.8484 |
+| Official SEM | 65/169 | 59/169 | 68/169 | 0.9621 |
+| Official CryoET | 0/5 | 0/5 | 0/5 | 0.8648 |
+| Official placenta CT | 1/2 | 1/2 | 1/2 | 0.8314 |
+| External spleen CT | 4/10 | 4/10 | 2/10 | 0.5698 |
+| External membrane CryoET | 1/1 | 0/1 | 1/1 | 0.0778 |
+| External UroCell | 32/48 | 29/48 | 33/48 | 0.8484 |
 
-UroCell 的整图规则在全部 48 张切片上都选择朴素贝叶斯候选。融合只改变了一次选择。外部膜体积即使选中最佳候选，Dice 也只有 0.0778，仍需复核候选生成质量。
+On UroCell the whole-image rule picks the naive Bayes candidate on all 48 slices. Fusion changed only one choice. On the external membrane volume even the best candidate has Dice 0.0778, so the quality of candidate generation still needs checking.
 
-## 监督树模型与新分支融合
+## Supervised tree model fused with the new branches
 
-| 方法 | SEM Top-1 | SEM Dice | UroCell Top-1 | UroCell Dice |
+| Method | SEM top-1 | SEM Dice | UroCell top-1 | UroCell Dice |
 |---|---:|---:|---:|---:|
-| 完整树模型 | 112/169 | 0.9741 | 24/48 | 0.8346 |
-| 加入分块 | 98/169 | 0.9704 | 30/48 | 0.8421 |
-| 加入 Mask-only | 103/169 | 0.9640 | 26/48 | 0.8398 |
+| Full tree model | 112/169 | 0.9741 | 24/48 | 0.8346 |
+| Plus tiles | 98/169 | 0.9704 | 30/48 | 0.8421 |
+| Plus Mask-only | 103/169 | 0.9640 | 26/48 | 0.8398 |
 
-SEM 上两种组合分别减少了 14 和 9 次命中。UroCell 上虽然有提升，但来自同一批已检查过的 3 个体块。若以后按数据集学习权重，应在独立开发集上确定组合规则，并保留新的外部测试集。
+On SEM the two combinations lose 14 and 9 hits respectively. On UroCell they improve, but on the same 3 blocks that had already been examined. If weights are later learned per dataset, the combination rule should be fixed on an independent development set and a new external test set kept aside.

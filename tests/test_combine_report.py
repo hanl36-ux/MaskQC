@@ -38,12 +38,34 @@ class Combine(unittest.TestCase):
         r = combine({"traditional": result(["B", "A", "C"]), "dinov2": result(["C", "B", "A"]),
                      "learned": result(["A", "C", "B"])})
         self.assertTrue(r["review"])
-        self.assertIn("different candidate first", r["reasons"][0])
+        self.assertIn("Most other methods put a different candidate first", r["reasons"][0])
+
+    def test_calibrated_confidence_rules(self):
+        others = {"traditional": result(["B", "A", "C"]), "dinov2": result(["C", "B", "A"])}
+        r = combine(dict(others, learned=result(["A", "C", "B"], confidence="high")))
+        self.assertFalse(r["review"])
+        self.assertIn("different candidate first", r["notes"][0])
+        r = combine(dict(others, learned=result(["A", "C", "B"], confidence="low")))
+        self.assertTrue(r["review"])
+        self.assertEqual(len(r["reasons"]), 1)
+        self.assertIn("low ranking confidence", r["reasons"][0])
+        r = combine({"traditional": result(["A", "B", "C"]), "dinov2": result(["A", "C", "B"]),
+                     "learned": result(["A", "C", "B"], confidence="low")})
+        self.assertTrue(r["review"])
+        self.assertEqual(r["notes"], [])
+
+    def test_uncalibrated_level_uses_agreement(self):
+        r = combine({"traditional": result(["B", "A", "C"]), "dinov2": result(["B", "C", "A"]),
+                     "learned": result(["A", "C", "B"], confidence="uncalibrated")})
+        self.assertTrue(r["review"])
+        self.assertIn("Most other methods", r["reasons"][0])
 
     def test_fallback_moves_to_next_method(self):
         r = combine({"traditional": result(["B", "A", "C"]), "dinov2": result([], available=False),
                      "learned": result(["A", "B", "C"], fallback="consensus")})
         self.assertEqual(r["primary"], "traditional")
+        self.assertTrue(r["review"])
+        self.assertIn("learned: input outside the training domain", r["reasons"][0])
         r = combine({"traditional": result([], available=False), "dinov2": result([], available=False),
                      "learned": result(["A", "B", "C"], fallback="consensus")})
         self.assertEqual(r["primary"], "learned")
