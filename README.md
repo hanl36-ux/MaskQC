@@ -243,7 +243,7 @@ The DINOv2 validation data and literature are listed in `references/`.
 | Marcus Wu | University of California, Berkeley, College of Letters and Science |
 | Zechen Rui | University of Washington, Department of Chemistry |
 | Selina He | University of Washington, College of Arts and Sciences |
-| Tiantian Yu | University of Washington, College of Arts and Sciences |
+| Tiantian Yu | University of Washington, College of the Environment |
 | Minghao Ye | University of Washington, College of Engineering |
 | Chloe Chen | University of Washington, College of Arts and Sciences |
 
