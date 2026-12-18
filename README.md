@@ -15,6 +15,7 @@ You give MaskQC one microscopy image (2D, or a 3D volume) and several candidate 
 - [Repository layout](#repository-layout)
 - [Attribution and disclosure](#attribution-and-disclosure)
 - [Team](#team)
+- [License](#license)
 
 ## How it works
 
@@ -83,7 +84,7 @@ Training your own learned model is described in `methods/learned/TRAINING.md`.
 
 ## Model weights
 
-Weights are not stored in git. Download `maskqc_learned_weights.zip` from the [Releases page](https://github.com/hanl36-ux/Microscopy-Hackathon-Project/releases) and unzip it into `methods/learned/weights/`:
+Weights are not stored in git. Download `maskqc_learned_weights.zip` from the [Releases page](https://github.com/hanl36-ux/MaskQC/releases) and unzip it into `methods/learned/weights/`:
 
 ```
 methods/learned/weights/
@@ -211,7 +212,11 @@ Continuous integration runs the shared tests on Windows and Linux, one job per m
 
 ## Attribution and disclosure
 
-**Data.** Challenge 1.8 datasets (cryo-FIB lamella SEM, cryo-ET synaptic vesicles, synchrotron-CT placenta) provided by the ML for Microscopy Hackathon 3 organisers.
+**Data.** The Challenge 1.8 datasets were provided by the ML for Microscopy Hackathon 3 organisers:
+
+- Berger, C. and Darrow, M. (2026). *Machine Learning for Microscopy Hackathon 3 dataset: Evaluating performance of machine-learning based cryo-FIB lamella segmentation*. Zenodo. [doi:10.5281/zenodo.24786597](https://doi.org/10.5281/zenodo.24786597) (CC BY 4.0).
+- Glynn, C., Csondor, R., Smith, J., Pennington, A., Grange, M., Case, M., Katsini, A. and Adebo, D. (2025). *Test segmentations of Synaptic Vesicles from Cryo-ET Images of Mouse Hippocampal Tissue*. Zenodo. [doi:10.5281/zenodo.24830753](https://doi.org/10.5281/zenodo.24830753) (CC0 1.0).
+- Adebo, D., Kersley, S., Pennington, A. and Darrow, M. (2026). *Syncrotron-CT crops of Human Placental Tissue Segmentation Dataset*. Zenodo. [doi:10.5281/zenodo.24831145](https://doi.org/10.5281/zenodo.24831145) (CC0 1.0).
 
 **Pretrained models.**
 
@@ -246,3 +251,7 @@ The DINOv2 validation data and literature are listed in `references/`.
 
 The challenge data is provided by the organisers. Our working copy:
 [Google Drive](https://drive.google.com/drive/folders/1_EDtu3yasWwjPR0uQ1qsXVBz38nDs83L?usp=drive_link)
+
+## License
+
+Code: [MIT License](LICENSE). Released model weights: same terms. They were fine-tuned from torchvision ResNet18 ImageNet weights (BSD-3-Clause). The DINOv2 method downloads `facebook/dinov2-small` under its own Apache-2.0 license. The datasets keep their own licenses (see Attribution and disclosure).

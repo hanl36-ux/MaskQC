@@ -55,7 +55,7 @@ development tools are optional for inference.
 | Tool | Role |
 |---|---|
 | [Python 3.11.18](https://docs.python.org/3.11/), [uv 0.13.9](https://docs.astral.sh/uv/), [pip 26.3.1](https://pip.pypa.io/) | Environment and package installation |
-| [PyTorch 2.8.0 CPU](https://pytorch.org/), [Transformers 4.57.6](https://huggingface.co/docs/transformers/v4.57.6/en/model_doc/dinov2), [Safetensors 0.8.0](https://huggingface.co/docs/safetensors/) | Offline model loading, token extraction and attention projections |
+| [PyTorch 2.8.0 CPU](https://pytorch.org/), [Transformers 4.57.6](https://huggingface.co/docs/transformers/model_doc/dinov2), [Safetensors 0.8.0](https://huggingface.co/docs/safetensors/) | Offline model loading, token extraction and attention projections |
 | [NumPy 2.4.6](https://numpy.org/), [SciPy 1.17.1](https://scipy.org/) | Grid operations, filters, sparse graphs, boundary comparisons and statistics |
 | [scikit-learn 1.8.0](https://scikit-learn.org/1.8/) | Ranking models, candidate generation and threshold selection |
 | [tifffile 2026.3.3](https://pypi.org/project/tifffile/), [imagecodecs 2026.3.6](https://pypi.org/project/imagecodecs/), [NiBabel 5.5.0](https://nipy.org/nibabel/) | TIFF decoding, NIfTI data and affine checks |
